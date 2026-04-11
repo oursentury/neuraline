@@ -1,0 +1,1366 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>Neuraline</title>
+        <link
+            href="https://fonts.googleapis.com/css2?family=Space+Mono:ital,wght@0,400;0,700;1,400&family=Syne:wght@300;400;700&display=swap"
+            rel="stylesheet"
+        />
+        <style>
+            *,
+            *::before,
+            *::after {
+                box-sizing: border-box;
+                margin: 0;
+                padding: 0;
+            }
+
+            :root {
+                --core-idle: #5b8eff;
+                --core-active: #ff6b35;
+                --core-traverse: #a259ff;
+                --accent: #5b8eff;
+                --surface: rgba(8, 12, 28, 0.72);
+                --border: rgba(91, 142, 255, 0.18);
+                --text: #c8d8ff;
+                --text-dim: rgba(200, 216, 255, 0.4);
+                --font-display: "Syne", sans-serif;
+                --font-mono: "Space Mono", monospace;
+            }
+
+            html,
+            body {
+                width: 100%;
+                height: 100%;
+                overflow: hidden;
+                background: #000308;
+                font-family: var(--font-display);
+                color: var(--text);
+                user-select: none;
+                cursor: crosshair;
+            }
+
+            canvas {
+                display: block;
+            }
+
+            /* ── HUD ───────────────────────────────────────────── */
+            #hud {
+                position: fixed;
+                inset: 0;
+                pointer-events: none;
+                z-index: 10;
+            }
+
+            #wordmark {
+                position: absolute;
+                top: 32px;
+                left: 36px;
+                display: flex;
+                flex-direction: column;
+                gap: 2px;
+                pointer-events: none;
+            }
+            #wordmark h1 {
+                font-size: 22px;
+                font-weight: 700;
+                letter-spacing: 6px;
+                text-transform: uppercase;
+                background: linear-gradient(
+                    135deg,
+                    #fff 0%,
+                    var(--accent) 100%
+                );
+                -webkit-background-clip: text;
+                -webkit-text-fill-color: transparent;
+            }
+            #wordmark span {
+                font-family: var(--font-mono);
+                font-size: 10px;
+                color: var(--text-dim);
+                letter-spacing: 3px;
+                text-transform: uppercase;
+            }
+
+            /* llm state badge */
+            #llm-badge {
+                position: absolute;
+                top: 32px;
+                right: 36px;
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                background: var(--surface);
+                border: 1px solid var(--border);
+                border-radius: 100px;
+                padding: 6px 14px 6px 10px;
+                backdrop-filter: blur(12px);
+                font-family: var(--font-mono);
+                font-size: 10px;
+                letter-spacing: 2px;
+                text-transform: uppercase;
+                transition: border-color 0.4s;
+            }
+            #llm-dot {
+                width: 7px;
+                height: 7px;
+                border-radius: 50%;
+                background: var(--core-idle);
+                box-shadow: 0 0 8px 2px var(--core-idle);
+                transition:
+                    background 0.4s,
+                    box-shadow 0.4s;
+                animation: pulse-dot 2s ease-in-out infinite;
+            }
+            @keyframes pulse-dot {
+                0%,
+                100% {
+                    opacity: 1;
+                    transform: scale(1);
+                }
+                50% {
+                    opacity: 0.5;
+                    transform: scale(0.7);
+                }
+            }
+            #llm-badge.active #llm-dot {
+                background: var(--core-active);
+                box-shadow: 0 0 8px 2px var(--core-active);
+                animation: pulse-dot 0.4s ease-in-out infinite;
+            }
+            #llm-badge.traverse #llm-dot {
+                background: var(--core-traverse);
+                box-shadow: 0 0 8px 2px var(--core-traverse);
+                animation: pulse-dot 0.8s ease-in-out infinite;
+            }
+
+            /* node tooltip */
+            #tooltip {
+                position: absolute;
+                bottom: 36px;
+                left: 50%;
+                transform: translateX(-50%);
+                background: var(--surface);
+                border: 1px solid var(--border);
+                border-radius: 10px;
+                padding: 10px 20px;
+                backdrop-filter: blur(16px);
+                font-size: 13px;
+                letter-spacing: 1px;
+                opacity: 0;
+                transition: opacity 0.25s;
+                white-space: nowrap;
+                pointer-events: none;
+                text-align: center;
+            }
+            #tooltip.visible {
+                opacity: 1;
+            }
+            #tooltip small {
+                display: block;
+                font-family: var(--font-mono);
+                font-size: 9px;
+                color: var(--text-dim);
+                margin-top: 3px;
+                letter-spacing: 2px;
+            }
+
+            /* no HTML controls — Flutter overlays them */
+        </style>
+
+        <script
+            async
+            src="https://unpkg.com/es-module-shims@1.8.0/dist/es-module-shims.js"
+        ></script>
+        <script type="importmap">
+            {
+                "imports": {
+                    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+                    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+                }
+            }
+        </script>
+    </head>
+    <body>
+        <div id="hud">
+            <div id="wordmark">
+                <h1>Neuraline</h1>
+                <span>Knowledge Universe</span>
+            </div>
+
+            <div id="llm-badge">
+                <div id="llm-dot"></div>
+                <span id="llm-label">Idle</span>
+            </div>
+
+            <div id="tooltip">
+                <div id="tooltip-title">Node Title</div>
+                <small id="tooltip-meta">0 connections</small>
+            </div>
+        </div>
+
+        <script type="module">
+            import * as THREE from "three";
+            import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+            import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+            import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+            import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+
+            // ═══════════════════════════════════════════════════════════
+            //  CONFIG
+            // ═══════════════════════════════════════════════════════════
+            const CFG = {
+                numNodes: 18,
+                coreRadius: 2.8,
+                nodeBaseRadius: 0.38,
+                minOrbit: 10,
+                maxOrbit: 26,
+                // Orbital speed range (radians/sec). Small so orbits feel planetary.
+                minAngVel: 0.06,
+                maxAngVel: 0.18,
+                // Spring that snaps node back to its orbital shell after drag
+                springStiffness: 4.5,
+                springDamping: 0.88,
+                // Fling: world-space drag speed (units/frame) to isolate a node
+                flingThreshold: 0.28,
+                // Isolated node: gentle inward gravity so it slowly drifts back
+                returnGravity: 1.8,
+                returnDamping: 0.97,
+                pulseSpeed: { idle: 1.2, active: 4.5, traversing: 2.2 },
+                bloomStrength: { normal: 0.9, dim: 0.3 },
+                nebulaCount: 6,
+            };
+
+            // ═══════════════════════════════════════════════════════════
+            //  SCENE / RENDERER / CAMERA
+            // ═══════════════════════════════════════════════════════════
+            const scene = new THREE.Scene();
+            const camera = new THREE.PerspectiveCamera(
+                50,
+                innerWidth / innerHeight,
+                0.1,
+                1200,
+            );
+            camera.position.set(0, 8, 52);
+
+            const renderer = new THREE.WebGLRenderer({
+                antialias: true,
+                alpha: false,
+            });
+            renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+            renderer.setSize(innerWidth, innerHeight);
+            renderer.setClearColor(0x000000);
+            document.body.appendChild(renderer.domElement);
+
+            // Bloom
+            const composer = new EffectComposer(renderer);
+            const renderPass = new RenderPass(scene, camera);
+            const bloomPass = new UnrealBloomPass(
+                new THREE.Vector2(innerWidth, innerHeight),
+                0.9,
+                0.5,
+                0.18,
+            );
+            composer.addPass(renderPass);
+            composer.addPass(bloomPass);
+
+            // OrbitControls
+            const controls = new OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.06;
+            controls.autoRotate = true;
+            controls.autoRotateSpeed = 0.35;
+            controls.minDistance = 15;
+            controls.maxDistance = 100;
+
+            // ═══════════════════════════════════════════════════════════
+            //  LIGHTING
+            // ═══════════════════════════════════════════════════════════
+            scene.add(new THREE.AmbientLight(0x010308, 0.6));
+            const coreLight = new THREE.PointLight(0x5b8eff, 18, 55);
+            scene.add(coreLight);
+
+            // ═══════════════════════════════════════════════════════════
+            //  STARFIELD  — three-layer deep space renderer
+            //
+            //  BUG FIXES applied here:
+            //  1. Removed vertexColors:true from all ShaderMaterials — it injects a
+            //     duplicate "attribute vec3 color" declaration causing silent GLSL
+            //     compile failure and zero stars rendered.
+            //  2. Layer 1 is NOT parented to camera. camera.add() + FOV=50° means
+            //     only stars within a 25° forward cone survive clip space — ~96% of
+            //     stars were invisible. All layers go into world space instead.
+            //  3. Layer 2 perspective constant raised from 120 → 1800 so stars at
+            //     r=150-350 are 1-6 pixels, not 0.3-0.8 (sub-pixel = invisible).
+            // ═══════════════════════════════════════════════════════════
+
+            const STAR_MAT_REFS = [];
+
+            (function buildStarLayers() {
+                // Shared crisp-disc fragment shader — no vertexColors, reads vColor/vBrightness
+                const fragShader = `
+    varying vec3  vColor;
+    varying float vBrightness;
+    void main() {
+      float d    = length(gl_PointCoord - vec2(0.5)) * 2.0;
+      float core = 1.0 - smoothstep(0.0, 0.35, d);
+      float halo = (1.0 - smoothstep(0.35, 1.0, d)) * 0.28;
+      gl_FragColor = vec4(vColor, (core + halo) * vBrightness);
+    }
+  `;
+
+                // Milky Way band helper — bandAxis is the galactic plane NORMAL.
+                // dot(dir, bandAxis) ≈ 0 means dir is IN the plane → high density.
+                const bandAxis = new THREE.Vector3(0.5, 0.87, 0.0).normalize();
+                function milkyWayWeight(dir) {
+                    const d = Math.abs(dir.dot(bandAxis)); // 0=in plane, 1=perpendicular
+                    return Math.exp(-d * d * 8.0); // Gaussian, σ≈35°
+                }
+
+                // Uniform sphere sample with optional Milky Way band bias.
+                function sampleDir(bandBias = 0) {
+                    while (true) {
+                        const v = new THREE.Vector3(
+                            Math.random() * 2 - 1,
+                            Math.random() * 2 - 1,
+                            Math.random() * 2 - 1,
+                        );
+                        if (v.lengthSq() > 1) continue;
+                        v.normalize();
+                        if (
+                            bandBias > 0 &&
+                            Math.random() >
+                                milkyWayWeight(v) * bandBias + (1 - bandBias)
+                        )
+                            continue;
+                        return v;
+                    }
+                }
+
+                // Spectral color palette — weighted toward white/blue-white (realistic)
+                const palette = [
+                    { c: new THREE.Color(1.0, 1.0, 1.0), w: 40 }, // white
+                    { c: new THREE.Color(0.82, 0.9, 1.0), w: 25 }, // blue-white O/B
+                    { c: new THREE.Color(1.0, 0.95, 0.8), w: 18 }, // warm G-type
+                    { c: new THREE.Color(1.0, 0.8, 0.6), w: 10 }, // orange K-type
+                    { c: new THREE.Color(0.7, 0.85, 1.0), w: 5 }, // hot blue
+                    { c: new THREE.Color(1.0, 0.65, 0.65), w: 2 }, // red M-giant
+                ];
+                const totalW = palette.reduce((s, p) => s + p.w, 0);
+                function pickColor() {
+                    let r = Math.random() * totalW;
+                    for (const p of palette) {
+                        r -= p.w;
+                        if (r <= 0) return p.c.clone();
+                    }
+                    return palette[0].c.clone();
+                }
+
+                // ── LAYER 1: 6000 distant stars, world space r=600–900 ──────────────
+                // ~40% concentrated in Milky Way band. Fixed-ish size via large constant.
+                (function layer1() {
+                    const N = 6000;
+                    const pos = new Float32Array(N * 3);
+                    const col = new Float32Array(N * 3);
+                    const sz = new Float32Array(N);
+                    const br = new Float32Array(N);
+
+                    for (let i = 0; i < N; i++) {
+                        const r = 600 + Math.random() * 300; // world space
+                        const dir = sampleDir(i < N * 0.4 ? 0.92 : 0); // 40% banded
+                        pos[i * 3] = dir.x * r;
+                        pos[i * 3 + 1] = dir.y * r;
+                        pos[i * 3 + 2] = dir.z * r;
+                        const c = pickColor();
+                        col[i * 3] = c.r;
+                        col[i * 3 + 1] = c.g;
+                        col[i * 3 + 2] = c.b;
+                        const t = Math.pow(Math.random(), 3.5); // power-law: mostly tiny
+                        sz[i] = 1.0 + t * 5.0;
+                        br[i] = 0.35 + t * 0.65;
+                    }
+
+                    const geo = new THREE.BufferGeometry();
+                    geo.setAttribute(
+                        "position",
+                        new THREE.BufferAttribute(pos, 3),
+                    );
+                    geo.setAttribute(
+                        "aColor",
+                        new THREE.BufferAttribute(col, 3),
+                    ); // renamed: no clash
+                    geo.setAttribute("aSize", new THREE.BufferAttribute(sz, 1));
+                    geo.setAttribute(
+                        "aBrightness",
+                        new THREE.BufferAttribute(br, 1),
+                    );
+
+                    const mat = new THREE.ShaderMaterial({
+                        uniforms: { time: { value: 0 } },
+                        // NOTE: vertexColors OMITTED — it would inject a duplicate attribute declaration
+                        vertexShader: `
+        attribute float aSize;
+        attribute vec3  aColor;
+        attribute float aBrightness;
+        varying vec3  vColor;
+        varying float vBrightness;
+        uniform float time;
+        void main() {
+          vColor = aColor;
+          float freq    = 1.2 + mod(position.x * 0.031 + position.z * 0.017, 2.2);
+          float phase   = position.y * 0.023 + position.x * 0.011;
+          float twinkle = 0.75 + 0.25 * sin(time * freq + phase);
+          vBrightness   = aBrightness * twinkle;
+          vec4 mv       = modelViewMatrix * vec4(position, 1.0);
+          // Large constant keeps distant stars a visible 1-4 px
+          gl_PointSize  = aSize * (3500.0 / -mv.z);
+          gl_Position   = projectionMatrix * mv;
+        }
+      `,
+                        fragmentShader: fragShader,
+                        transparent: true,
+                        depthWrite: false,
+                        blending: THREE.AdditiveBlending,
+                    });
+
+                    scene.add(new THREE.Points(geo, mat));
+                    STAR_MAT_REFS.push(mat);
+                })();
+
+                // ── LAYER 2: 600 mid-field stars, r=120–280 ─────────────────────────
+                // Parallax naturally as camera orbits. Perspective constant 1800 (was 120).
+                (function layer2() {
+                    const N = 600;
+                    const pos = new Float32Array(N * 3);
+                    const col = new Float32Array(N * 3);
+                    const sz = new Float32Array(N);
+                    const br = new Float32Array(N);
+
+                    for (let i = 0; i < N; i++) {
+                        const r = 120 + Math.random() * 160;
+                        const dir = sampleDir(0);
+                        pos[i * 3] = dir.x * r;
+                        pos[i * 3 + 1] = dir.y * r;
+                        pos[i * 3 + 2] = dir.z * r;
+                        const hue =
+                            Math.random() < 0.6
+                                ? 0.0
+                                : 0.55 + Math.random() * 0.1;
+                        const c = new THREE.Color().setHSL(hue, 0.2, 0.9);
+                        col[i * 3] = c.r;
+                        col[i * 3 + 1] = c.g;
+                        col[i * 3 + 2] = c.b;
+                        const t = Math.pow(Math.random(), 2.8);
+                        sz[i] = 1.5 + t * 4.0;
+                        br[i] = 0.3 + t * 0.6;
+                    }
+
+                    const geo = new THREE.BufferGeometry();
+                    geo.setAttribute(
+                        "position",
+                        new THREE.BufferAttribute(pos, 3),
+                    );
+                    geo.setAttribute(
+                        "aColor",
+                        new THREE.BufferAttribute(col, 3),
+                    );
+                    geo.setAttribute("aSize", new THREE.BufferAttribute(sz, 1));
+                    geo.setAttribute(
+                        "aBrightness",
+                        new THREE.BufferAttribute(br, 1),
+                    );
+
+                    const mat = new THREE.ShaderMaterial({
+                        uniforms: { time: { value: 0 } },
+                        vertexShader: `
+        attribute float aSize;
+        attribute vec3  aColor;
+        attribute float aBrightness;
+        varying vec3  vColor;
+        varying float vBrightness;
+        uniform float time;
+        void main() {
+          vColor = aColor;
+          float freq    = 0.8 + mod(position.x * 0.041 + position.z * 0.029, 1.8);
+          float phase   = position.z * 0.019 + position.y * 0.013;
+          float twinkle = 0.8 + 0.2 * sin(time * freq + phase);
+          vBrightness   = aBrightness * twinkle;
+          vec4 mv       = modelViewMatrix * vec4(position, 1.0);
+          gl_PointSize  = aSize * (1800.0 / -mv.z); // was 120 — sub-pixel bug fixed
+          gl_Position   = projectionMatrix * mv;
+        }
+      `,
+                        fragmentShader: fragShader,
+                        transparent: true,
+                        depthWrite: false,
+                        blending: THREE.AdditiveBlending,
+                    });
+
+                    scene.add(new THREE.Points(geo, mat));
+                    STAR_MAT_REFS.push(mat);
+                })();
+
+                // ── LAYER 3: 28 hero "named" stars — Sirius, Vega, Betelgeuse ───────
+                (function layer3() {
+                    const N = 28;
+                    const pos = new Float32Array(N * 3);
+                    const col = new Float32Array(N * 3);
+                    const sz = new Float32Array(N);
+                    const br = new Float32Array(N);
+
+                    const heroColors = [
+                        new THREE.Color(0.7, 0.8, 1.0),
+                        new THREE.Color(1.0, 1.0, 0.9),
+                        new THREE.Color(1.0, 0.85, 0.5),
+                        new THREE.Color(1.0, 0.4, 0.3),
+                        new THREE.Color(0.9, 0.95, 1.0),
+                    ];
+
+                    for (let i = 0; i < N; i++) {
+                        const r = 200 + Math.random() * 400;
+                        const dir = sampleDir(0);
+                        pos[i * 3] = dir.x * r;
+                        pos[i * 3 + 1] = dir.y * r;
+                        pos[i * 3 + 2] = dir.z * r;
+                        const c = heroColors[i % heroColors.length];
+                        col[i * 3] = c.r;
+                        col[i * 3 + 1] = c.g;
+                        col[i * 3 + 2] = c.b;
+                        sz[i] = 7.0 + Math.random() * 10.0;
+                        br[i] = 0.75 + Math.random() * 0.25;
+                    }
+
+                    const geo = new THREE.BufferGeometry();
+                    geo.setAttribute(
+                        "position",
+                        new THREE.BufferAttribute(pos, 3),
+                    );
+                    geo.setAttribute(
+                        "aColor",
+                        new THREE.BufferAttribute(col, 3),
+                    );
+                    geo.setAttribute("aSize", new THREE.BufferAttribute(sz, 1));
+                    geo.setAttribute(
+                        "aBrightness",
+                        new THREE.BufferAttribute(br, 1),
+                    );
+
+                    const mat = new THREE.ShaderMaterial({
+                        uniforms: { time: { value: 0 } },
+                        vertexShader: `
+        attribute float aSize;
+        attribute vec3  aColor;
+        attribute float aBrightness;
+        varying vec3  vColor;
+        varying float vBrightness;
+        uniform float time;
+        void main() {
+          vColor = aColor;
+          float freq    = 0.4 + mod(position.x * 0.007, 0.6);
+          float twinkle = 0.88 + 0.12 * sin(time * freq + position.y * 0.031);
+          vBrightness   = aBrightness * twinkle;
+          vec4 mv       = modelViewMatrix * vec4(position, 1.0);
+          gl_PointSize  = aSize * (2200.0 / -mv.z);
+          gl_Position   = projectionMatrix * mv;
+        }
+      `,
+                        // Hero fragment: wider halo = atmospheric diffraction spike feel
+                        fragmentShader: `
+        varying vec3  vColor;
+        varying float vBrightness;
+        void main() {
+          float d    = length(gl_PointCoord - vec2(0.5)) * 2.0;
+          float core = 1.0 - smoothstep(0.0, 0.18, d);
+          float mid  = (1.0 - smoothstep(0.18, 0.55, d)) * 0.45;
+          float halo = (1.0 - smoothstep(0.55, 1.0,  d)) * 0.1;
+          vec3 color = mix(vColor, vec3(1.0), core * 0.35);
+          gl_FragColor = vec4(color, (core + mid + halo) * vBrightness);
+        }
+      `,
+                        transparent: true,
+                        depthWrite: false,
+                        blending: THREE.AdditiveBlending,
+                    });
+
+                    scene.add(new THREE.Points(geo, mat));
+                    STAR_MAT_REFS.push(mat);
+                })();
+            })();
+
+            // ═══════════════════════════════════════════════════════════
+            //  NEBULA CLOUDS  (large transparent billboard quads)
+            // ═══════════════════════════════════════════════════════════
+            (function buildNebula() {
+                const nebulaColors = [
+                    0x1a0a3a, 0x0a1a3a, 0x0a2a2a, 0x1a0a1a, 0x0a0a2a, 0x2a1a0a,
+                ];
+                const loader = new THREE.TextureLoader();
+
+                // Generate a soft radial blob texture via canvas
+                const canvas = document.createElement("canvas");
+                canvas.width = canvas.height = 256;
+                const ctx = canvas.getContext("2d");
+                const grd = ctx.createRadialGradient(
+                    128,
+                    128,
+                    0,
+                    128,
+                    128,
+                    128,
+                );
+                grd.addColorStop(0, "rgba(255,255,255,0.12)");
+                grd.addColorStop(0.4, "rgba(255,255,255,0.04)");
+                grd.addColorStop(1, "rgba(0,0,0,0)");
+                ctx.fillStyle = grd;
+                ctx.fillRect(0, 0, 256, 256);
+                const tex = new THREE.CanvasTexture(canvas);
+
+                for (let i = 0; i < CFG.nebulaCount; i++) {
+                    const geo = new THREE.PlaneGeometry(
+                        160 + Math.random() * 120,
+                        100 + Math.random() * 80,
+                    );
+                    const mat = new THREE.MeshBasicMaterial({
+                        map: tex,
+                        color: nebulaColors[i],
+                        transparent: true,
+                        opacity: 0.018 + Math.random() * 0.022,
+                        depthWrite: false,
+                        blending: THREE.AdditiveBlending,
+                        side: THREE.DoubleSide,
+                    });
+                    const mesh = new THREE.Mesh(geo, mat);
+                    mesh.position.set(
+                        (Math.random() - 0.5) * 300,
+                        (Math.random() - 0.5) * 200,
+                        (Math.random() - 0.5) * 300,
+                    );
+                    mesh.rotation.set(
+                        Math.random() * Math.PI,
+                        Math.random() * Math.PI,
+                        Math.random() * Math.PI,
+                    );
+                    scene.add(mesh);
+                }
+            })();
+
+            // ═══════════════════════════════════════════════════════════
+            //  CORE
+            // ═══════════════════════════════════════════════════════════
+            const coreGroup = new THREE.Group();
+            scene.add(coreGroup);
+
+            // Solid inner sphere
+            const coreSolid = new THREE.Mesh(
+                new THREE.IcosahedronGeometry(CFG.coreRadius, 4),
+                new THREE.MeshStandardMaterial({
+                    color: 0x5b8eff,
+                    emissive: 0x5b8eff,
+                    emissiveIntensity: 2.5,
+                    roughness: 0.1,
+                    metalness: 0.9,
+                }),
+            );
+            coreGroup.add(coreSolid);
+
+            // Outer wireframe shell 1
+            const coreWire1 = new THREE.Mesh(
+                new THREE.IcosahedronGeometry(CFG.coreRadius * 1.22, 1),
+                new THREE.MeshBasicMaterial({
+                    color: 0x8ab0ff,
+                    wireframe: true,
+                    transparent: true,
+                    opacity: 0.35,
+                }),
+            );
+            coreGroup.add(coreWire1);
+
+            // Outer wireframe shell 2 (counter-rotate)
+            const coreWire2 = new THREE.Mesh(
+                new THREE.OctahedronGeometry(CFG.coreRadius * 1.45, 0),
+                new THREE.MeshBasicMaterial({
+                    color: 0x3366dd,
+                    wireframe: true,
+                    transparent: true,
+                    opacity: 0.2,
+                }),
+            );
+            coreGroup.add(coreWire2);
+
+            // Glow halo
+            const haloMat = new THREE.ShaderMaterial({
+                uniforms: {
+                    coreColor: { value: new THREE.Color(0x5b8eff) },
+                    opacity: { value: 1 },
+                },
+                vertexShader: `
+    varying vec3 vNormal;
+    void main() {
+      vNormal = normalize(normalMatrix * normal);
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+                fragmentShader: `
+    uniform vec3 coreColor;
+    uniform float opacity;
+    varying vec3 vNormal;
+    void main() {
+      float rim = 1.0 - abs(dot(vNormal, vec3(0,0,1)));
+      float a   = pow(rim, 2.5) * 0.8 * opacity;
+      gl_FragColor = vec4(coreColor, a);
+    }
+  `,
+                transparent: true,
+                side: THREE.BackSide,
+                depthWrite: false,
+                blending: THREE.AdditiveBlending,
+            });
+            const halo = new THREE.Mesh(
+                new THREE.SphereGeometry(CFG.coreRadius * 2.8, 32, 32),
+                haloMat,
+            );
+            coreGroup.add(halo);
+
+            // ═══════════════════════════════════════════════════════════
+            //  NODE FACTORY
+            // ═══════════════════════════════════════════════════════════
+            const nodesGroup = new THREE.Group();
+            scene.add(nodesGroup);
+            const edgesGroup = new THREE.Group();
+            scene.add(edgesGroup);
+
+            let allNodes = []; // { id, title, mesh, haloMesh, orbitTheta, orbitPhi, orbitRadius, originalOrbitRadius, ... }
+            let allEdges = [];
+
+            function randRange(min, max) {
+                return min + Math.random() * (max - min);
+            }
+
+            function buildNode(data) {
+                const refCount =
+                    data.referenceCount ?? Math.floor(randRange(1, 8));
+                const radius = CFG.nodeBaseRadius * (0.7 + refCount * 0.12);
+
+                // All nodes are dim white — they are stars, not jewels
+                const white = new THREE.Color(0xffffff);
+
+                const geo = new THREE.IcosahedronGeometry(radius, 2);
+                const mat = new THREE.MeshStandardMaterial({
+                    color: white,
+                    emissive: white,
+                    emissiveIntensity: 0.28,
+                    roughness: 0.5,
+                    metalness: 0.2,
+                });
+                const mesh = new THREE.Mesh(geo, mat);
+
+                // Per-node halo — white rim glow, invisible at rest
+                const haloGeo = new THREE.SphereGeometry(radius * 2.8, 16, 16);
+                const haloM = new THREE.ShaderMaterial({
+                    uniforms: {
+                        nodeColor: { value: new THREE.Color(0xffffff) },
+                        opacity: { value: 0.0 },
+                    },
+                    vertexShader: `varying vec3 vN; void main(){ vN=normalize(normalMatrix*normal); gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+                    fragmentShader: `uniform vec3 nodeColor; uniform float opacity; varying vec3 vN;
+      void main(){ float r=1.0-abs(dot(vN,vec3(0,0,1))); float a=pow(r,2.5)*opacity;
+      gl_FragColor=vec4(nodeColor,a); }`,
+                    transparent: true,
+                    side: THREE.BackSide,
+                    depthWrite: false,
+                    blending: THREE.AdditiveBlending,
+                });
+                const haloMesh = new THREE.Mesh(haloGeo, haloM);
+                mesh.add(haloMesh);
+
+                // Orbital coordinates
+                const theta = data.theta ?? Math.random() * Math.PI * 2;
+                const phi = data.phi ?? Math.acos(2 * Math.random() - 1);
+                const orb =
+                    data.orbitRadius ?? randRange(CFG.minOrbit, CFG.maxOrbit);
+
+                mesh.position.set(
+                    orb * Math.sin(phi) * Math.cos(theta),
+                    orb * Math.sin(phi) * Math.sin(theta),
+                    orb * Math.cos(phi),
+                );
+
+                nodesGroup.add(mesh);
+
+                // Stable orbit: theta & phi advance each frame at constant angular velocity.
+                // The node's TARGET position is always on its orbit shell. A spring pulls
+                // the actual mesh position toward the target — so drag/disturbance decays
+                // smoothly back to orbit instead of spiralling in or out.
+                const angVel =
+                    randRange(CFG.minAngVel, CFG.maxAngVel) *
+                    (Math.random() < 0.5 ? 1 : -1);
+
+                const node = {
+                    id: data.id ?? String(allNodes.length),
+                    title: data.title ?? `Node ${allNodes.length}`,
+                    mesh,
+                    haloMesh,
+                    orbitTheta: theta,
+                    orbitPhi: phi,
+                    orbitRadius: orb,
+                    originalOrbitRadius: orb, // never mutated — drag always returns here
+                    angVelTheta: angVel,
+                    angVelPhi: angVel * randRange(0.08, 0.25),
+                    pulsePhase: Math.random() * Math.PI * 2,
+                    referenceCount: refCount,
+                    linkedIds: data.linkedIds ?? [],
+                    isIsolated: false,
+                    velocity: new THREE.Vector3(),
+                    edgeToCore: null,
+                    highlighted: false,
+                    traversed: false,
+                };
+
+                return node;
+            }
+
+            // ─── edge builder ─────────────────────────────────────────
+            function buildEdge(fromNode, toNode, isCoreEdge = false) {
+                const pts = [
+                    fromNode.mesh.position.clone(),
+                    toNode ? toNode.mesh.position.clone() : new THREE.Vector3(),
+                ];
+                const geo = new THREE.BufferGeometry().setFromPoints(pts);
+
+                const mat = new THREE.LineBasicMaterial({
+                    color: 0x4488ff,
+                    transparent: true,
+                    opacity: 0.0, // invisible until node hovered
+                    blending: THREE.AdditiveBlending,
+                    depthWrite: false,
+                });
+                const line = new THREE.Line(geo, mat);
+                edgesGroup.add(line);
+
+                return {
+                    fromId: fromNode.id,
+                    toId: toNode?.id ?? "core",
+                    line,
+                    geometry: geo,
+                    isCoreEdge,
+                };
+            }
+
+            // ─── initialise nodes ─────────────────────────────────────
+            function initNodes(nodeDataArr) {
+                // cleanup previous
+                allNodes.forEach((n) => {
+                    nodesGroup.remove(n.mesh);
+                    n.mesh.geometry.dispose();
+                });
+                allEdges.forEach((e) => {
+                    edgesGroup.remove(e.line);
+                    e.geometry.dispose();
+                });
+                allNodes = [];
+                allEdges = [];
+
+                nodeDataArr.forEach((d) => {
+                    const node = buildNode(d);
+                    allNodes.push(node);
+                });
+
+                // Core edges for all nodes
+                allNodes.forEach((node) => {
+                    const coreProxy = { id: "core", mesh: coreGroup };
+                    const edge = buildEdge(node, null, true);
+                    node.edgeToCore = edge;
+                    allEdges.push(edge);
+                });
+
+                // Inter-node edges (proximity or linkedIds)
+                allNodes.forEach((node, i) => {
+                    const targets = node.linkedIds.length
+                        ? node.linkedIds
+                              .map((lid) => allNodes.find((n) => n.id === lid))
+                              .filter(Boolean)
+                        : allNodes
+                              .filter((n) => n !== node)
+                              .sort(
+                                  (a, b) =>
+                                      node.mesh.position.distanceTo(
+                                          a.mesh.position,
+                                      ) -
+                                      node.mesh.position.distanceTo(
+                                          b.mesh.position,
+                                      ),
+                              )
+                              .slice(0, 2);
+
+                    targets.forEach((target) => {
+                        const exists = allEdges.some(
+                            (e) =>
+                                (e.fromId === node.id &&
+                                    e.toId === target.id) ||
+                                (e.fromId === target.id && e.toId === node.id),
+                        );
+                        if (!exists && Math.random() > 0.25) {
+                            allEdges.push(buildEdge(node, target, false));
+                        }
+                    });
+                });
+
+                // node/edge counts available via window.neuraline.getStats()
+            }
+
+            // Seed with default nodes
+            initNodes(
+                Array.from({ length: CFG.numNodes }, (_, i) => ({
+                    id: String(i),
+                    title: `Note ${i + 1}`,
+                    referenceCount: Math.floor(randRange(1, 9)),
+                })),
+            );
+
+            // ═══════════════════════════════════════════════════════════
+            //  DRAG / INTERACTION
+            // ═══════════════════════════════════════════════════════════
+            const raycaster = new THREE.Raycaster();
+            const mouse = new THREE.Vector2(-9, -9);
+            const dragPlane = new THREE.Plane();
+            const planeNormal = new THREE.Vector3();
+            const dragOffset = new THREE.Vector3();
+
+            let hoveredNode = null;
+            let dragNode = null;
+            let lastDragPos = new THREE.Vector3();
+            let dragVelocity = new THREE.Vector3();
+
+            const tooltip = document.getElementById("tooltip");
+            const tooltipTitle = document.getElementById("tooltip-title");
+            const tooltipMeta = document.getElementById("tooltip-meta");
+
+            function setHover(node) {
+                if (hoveredNode === node) return;
+                if (hoveredNode && !hoveredNode.isIsolated) {
+                    hoveredNode.mesh.material.emissiveIntensity = 0.8;
+                    hoveredNode.haloMesh.material.uniforms.opacity.value = 0.0;
+                    controls.autoRotate = prevAutoRotate;
+                }
+                hoveredNode = node;
+                if (node) {
+                    node.mesh.material.emissiveIntensity = 2.5;
+                    node.haloMesh.material.uniforms.opacity.value = 0.7;
+                    tooltipTitle.textContent = node.title;
+                    tooltipMeta.textContent = `${node.referenceCount} reference${node.referenceCount !== 1 ? "s" : ""} · ${node.linkedIds.length || "—"} links`;
+                    tooltip.classList.add("visible");
+                    prevAutoRotate = controls.autoRotate;
+                    controls.autoRotate = false;
+                    renderer.domElement.style.cursor = "pointer";
+                } else {
+                    tooltip.classList.remove("visible");
+                    renderer.domElement.style.cursor = "crosshair";
+                }
+            }
+            let prevAutoRotate = true;
+
+            renderer.domElement.addEventListener("mousemove", (e) => {
+                mouse.x = (e.clientX / innerWidth) * 2 - 1;
+                mouse.y = -(e.clientY / innerHeight) * 2 + 1;
+
+                if (dragNode) {
+                    const target = new THREE.Vector3();
+                    raycaster.setFromCamera(mouse, camera);
+                    raycaster.ray.intersectPlane(dragPlane, target);
+                    if (target) {
+                        dragVelocity.copy(target).sub(lastDragPos);
+                        lastDragPos.copy(target);
+                        dragNode.mesh.position.copy(target.sub(dragOffset));
+                    }
+                }
+            });
+
+            renderer.domElement.addEventListener("mousedown", (e) => {
+                raycaster.setFromCamera(mouse, camera);
+                const hits = raycaster.intersectObjects(
+                    nodesGroup.children,
+                    false,
+                );
+                if (!hits.length) return;
+
+                const mesh = hits[0].object;
+                const node = allNodes.find((n) => n.mesh === mesh);
+                if (!node) return;
+
+                dragNode = node;
+                dragVelocity.set(0, 0, 0);
+                lastDragPos.copy(mesh.position);
+                dragOffset.copy(hits[0].point).sub(mesh.position);
+
+                planeNormal.copy(camera.position).normalize();
+                dragPlane.setFromNormalAndCoplanarPoint(
+                    planeNormal,
+                    mesh.position,
+                );
+
+                controls.enabled = false;
+
+                // Flutter callback
+                if (window.FlutterBridge) {
+                    window.FlutterBridge.postMessage(
+                        JSON.stringify({ event: "nodeClick", id: node.id }),
+                    );
+                }
+            });
+
+            renderer.domElement.addEventListener("mouseup", () => {
+                if (!dragNode) return;
+
+                const speed = dragVelocity.length();
+                if (speed > CFG.flingThreshold) {
+                    // Flung! Isolated — drifts away then slowly returns via inward pull
+                    dragNode.isIsolated = true;
+                    dragNode.velocity.copy(dragVelocity).multiplyScalar(2.2);
+                } else {
+                    // Slow release — orbitTheta/Phi/Radius were kept in sync during drag,
+                    // so parametric orbit resumes seamlessly from current position
+                    dragNode.isIsolated = false;
+                    dragNode.velocity.set(0, 0, 0);
+                }
+                dragNode = null;
+                controls.enabled = true;
+            });
+
+            // Touch support
+            renderer.domElement.addEventListener(
+                "touchmove",
+                (e) => {
+                    e.preventDefault();
+                    const t = e.touches[0];
+                    mouse.x = (t.clientX / innerWidth) * 2 - 1;
+                    mouse.y = -(t.clientY / innerHeight) * 2 + 1;
+                },
+                { passive: false },
+            );
+
+            // ═══════════════════════════════════════════════════════════
+            //  UI CONTROLS
+            // ═══════════════════════════════════════════════════════════
+            let isFlattened = false;
+            let autoRotating = true;
+
+            // ═══════════════════════════════════════════════════════════
+            //  LLM STATE
+            // ═══════════════════════════════════════════════════════════
+            let llmState = "idle"; // 'idle' | 'active' | 'traversing'
+            const badge = document.getElementById("llm-badge");
+            const llmLabel = document.getElementById("llm-label");
+            const llmDot = document.getElementById("llm-dot");
+
+            function setLLMState(s) {
+                llmState = s;
+                badge.className =
+                    s === "active"
+                        ? "active"
+                        : s === "traversing"
+                          ? "traverse"
+                          : "";
+                llmLabel.textContent =
+                    {
+                        idle: "Idle",
+                        active: "Generating",
+                        traversing: "Traversing",
+                    }[s] ?? "Idle";
+                // Core color shift
+                const col = {
+                    idle: 0x5b8eff,
+                    active: 0xff6b35,
+                    traversing: 0xa259ff,
+                }[s];
+                coreSolid.material.color.setHex(col);
+                coreSolid.material.emissive.setHex(col);
+                coreLight.color.setHex(col);
+                haloMat.uniforms.coreColor.value.setHex(col);
+            }
+
+            // ═══════════════════════════════════════════════════════════
+            //  FLUTTER BRIDGE  (window.neuraline)
+            // ═══════════════════════════════════════════════════════════
+            window.neuraline = {
+                // Focus camera on a node by id
+                focusNode(id) {
+                    const node = allNodes.find((n) => n.id === id);
+                    if (!node) return;
+                    controls.target.copy(node.mesh.position);
+                    node.highlighted = true;
+                    // glow handled by animate loop's glow state block
+                    setTimeout(() => {
+                        node.highlighted = false;
+                    }, 3000);
+                },
+
+                // Drive the core state: 'idle' | 'active' | 'traversing'
+                setLLMState(s) {
+                    setLLMState(s);
+                },
+
+                // Highlight nodes the LLM is currently reading
+                setTraversed(ids) {
+                    allNodes.forEach((n) => {
+                        n.traversed = ids.includes(n.id);
+                    });
+                },
+
+                // Replace node list from Flutter
+                setNodes(nodeDataArr) {
+                    initNodes(nodeDataArr);
+                },
+
+                // Flatten / restore — called from Flutter
+                setFlattened(v) {
+                    isFlattened = v;
+                },
+
+                // Auto-rotate — called from Flutter
+                setAutoRotate(v) {
+                    autoRotating = v;
+                    controls.autoRotate = v;
+                },
+
+                // Bloom intensity — called from Flutter dim toggle
+                setDim(v) {
+                    bloomPass.strength = v ? 0.3 : 0.9;
+                },
+            };
+
+            // ═══════════════════════════════════════════════════════════
+            //  ANIMATION LOOP
+            // ═══════════════════════════════════════════════════════════
+            const clock = new THREE.Clock();
+            let time = 0;
+
+            function animate() {
+                requestAnimationFrame(animate);
+                const delta = Math.min(clock.getDelta(), 0.05);
+                time += delta;
+
+                // Tick all star layer time uniforms
+                STAR_MAT_REFS.forEach((m) => {
+                    m.uniforms.time.value = time;
+                });
+
+                // ── Core animation ─────────────────────────────────────
+                const pSpeed = CFG.pulseSpeed[llmState] ?? 1.2;
+                const pulse = 1 + Math.sin(time * pSpeed) * 0.04;
+                coreSolid.scale.setScalar(pulse);
+                coreWire1.rotation.y = time * 0.22;
+                coreWire1.rotation.x = time * 0.11;
+                coreWire2.rotation.y = -time * 0.17;
+                coreWire2.rotation.z = time * 0.09;
+                coreLight.intensity = 12 + Math.sin(time * pSpeed) * 6;
+
+                // ── Hover raycasting (only when not dragging) ──────────
+                if (!dragNode) {
+                    raycaster.setFromCamera(mouse, camera);
+                    const hits = raycaster.intersectObjects(
+                        nodesGroup.children,
+                        false,
+                    );
+                    setHover(
+                        hits.length
+                            ? (allNodes.find(
+                                  (n) => n.mesh === hits[0].object,
+                              ) ?? null)
+                            : null,
+                    );
+                }
+
+                // ── Node physics ────────────────────────────────────────
+                allNodes.forEach((node) => {
+                    const pos = node.mesh.position;
+
+                    if (node === dragNode) {
+                        // Sync angles only — orbitRadius stays at originalOrbitRadius.
+                        // This means on release the parametric orbit resumes at the correct
+                        // shell distance; the node drifts back rather than staying at drag depth.
+                        const d = pos.length();
+                        if (d > 0.001) {
+                            node.orbitTheta = Math.atan2(pos.z, pos.x);
+                            node.orbitPhi = Math.acos(
+                                Math.max(-1, Math.min(1, pos.y / d)),
+                            );
+                            // Do NOT update orbitRadius — that's the fix.
+                        }
+                        return;
+                    }
+
+                    if (node.isIsolated) {
+                        // ── ISOLATED: simple inertia + gentle inward pull ──────
+                        const distToCore = pos.length();
+                        const inward = pos.clone().negate().normalize();
+                        // Soft gravity: constant pull, no 1/r² (prevents runaway acceleration)
+                        node.velocity.addScaledVector(inward, 2.5 * delta);
+                        node.velocity.multiplyScalar(0.985); // gentle drag
+                        pos.addScaledVector(node.velocity, 1.0);
+
+                        // Re-attach once back near its original orbital shell
+                        if (distToCore <= node.originalOrbitRadius * 1.15) {
+                            node.isIsolated = false;
+                            node.velocity.set(0, 0, 0);
+                            node.orbitRadius = node.originalOrbitRadius;
+                            node.orbitTheta = Math.atan2(pos.z, pos.x);
+                            node.orbitPhi = Math.acos(
+                                Math.max(
+                                    -1,
+                                    Math.min(
+                                        1,
+                                        pos.y / Math.max(distToCore, 0.001),
+                                    ),
+                                ),
+                            );
+                        }
+                    } else {
+                        // ── ORBITING: pure parametric, no forces, no springs ───
+                        // Freeze orbital advancement while a node is hovered so the user
+                        // can inspect without everything drifting away under them.
+                        if (!hoveredNode) {
+                            node.orbitTheta += node.angVelTheta * delta;
+
+                            node.orbitPhi += node.angVelPhi * delta;
+                            if (node.orbitPhi < 0.3) {
+                                node.orbitPhi = 0.3;
+                                node.angVelPhi *= -1;
+                            }
+                            if (node.orbitPhi > Math.PI - 0.3) {
+                                node.orbitPhi = Math.PI - 0.3;
+                                node.angVelPhi *= -1;
+                            }
+                        }
+
+                        // Effective phi: lerp toward equator when flattened
+                        const ePhi = isFlattened
+                            ? node.orbitPhi * 0.05 + (Math.PI / 2) * 0.95 // squish to equator
+                            : node.orbitPhi;
+
+                        // Small radial breathing so nodes don't all sit on a hard shell
+                        const wobble =
+                            Math.sin(time * 0.22 + node.pulsePhase) * 0.8;
+                        const r = node.originalOrbitRadius + wobble;
+
+                        // SET position — no accumulation, perfectly stable
+                        pos.set(
+                            r * Math.sin(ePhi) * Math.cos(node.orbitTheta),
+                            r * Math.cos(ePhi),
+                            r * Math.sin(ePhi) * Math.sin(node.orbitTheta),
+                        );
+                    }
+
+                    // ── Pulse scale ─────────────────────────────────────────
+                    const pulseMag = 0.04 + (node.referenceCount / 12) * 0.04;
+                    const nodePulse =
+                        1 + Math.sin(time * 2.2 + node.pulsePhase) * pulseMag;
+                    node.mesh.scale.setScalar(nodePulse);
+
+                    // ── Glow states ──────────────────────────────────────────
+                    if (node.traversed) {
+                        // LLM is reading this node — pulse purple
+                        node.mesh.material.emissive.setHex(0xa259ff);
+                        node.mesh.material.emissiveIntensity =
+                            1.8 + Math.sin(time * 6) * 0.4;
+                        node.haloMesh.material.uniforms.nodeColor.value.setHex(
+                            0xa259ff,
+                        );
+                        node.haloMesh.material.uniforms.opacity.value = 0.55;
+                    } else if (node === hoveredNode || node.highlighted) {
+                        // Focused — bright white bloom
+                        node.mesh.material.emissive.setHex(0xffffff);
+                        node.mesh.material.emissiveIntensity = 2.8;
+                        node.haloMesh.material.uniforms.nodeColor.value.setHex(
+                            0xffffff,
+                        );
+                        node.haloMesh.material.uniforms.opacity.value = 0.65;
+                    } else {
+                        // Resting — dim white, barely a pinprick
+                        node.mesh.material.emissive.setHex(0xffffff);
+                        node.mesh.material.emissiveIntensity = 0.22;
+                        node.haloMesh.material.uniforms.opacity.value = 0.0;
+                    }
+                });
+
+                // ── Edge updates ────────────────────────────────────────
+                // Edges are invisible unless they connect to the hovered node.
+                allEdges.forEach((edge) => {
+                    const fromNode = allNodes.find((n) => n.id === edge.fromId);
+                    if (!fromNode) return;
+
+                    const toNode =
+                        edge.toId === "core"
+                            ? null
+                            : allNodes.find((n) => n.id === edge.toId);
+                    const fromPos = fromNode.mesh.position;
+                    const toPos = toNode
+                        ? toNode.mesh.position
+                        : new THREE.Vector3(0, 0, 0);
+
+                    // Always update geometry so positions are correct when edges appear
+                    const positions = edge.geometry.attributes.position.array;
+                    positions[0] = fromPos.x;
+                    positions[1] = fromPos.y;
+                    positions[2] = fromPos.z;
+                    positions[3] = toPos.x;
+                    positions[4] = toPos.y;
+                    positions[5] = toPos.z;
+                    edge.geometry.attributes.position.needsUpdate = true;
+
+                    // Is this edge connected to the currently hovered node?
+                    const isActive =
+                        hoveredNode &&
+                        (edge.fromId === hoveredNode.id ||
+                            edge.toId === hoveredNode.id);
+
+                    // Also light up edges for traversed nodes (LLM reading them)
+                    const fromTraversed = fromNode.traversed;
+                    const toTraversed = toNode?.traversed ?? false;
+                    const isTraversed = fromTraversed || toTraversed;
+
+                    if (isActive) {
+                        // Tension-colored: blue → warm white as node stretches away
+                        const dist = fromPos.distanceTo(toPos);
+                        const tension = Math.min(
+                            dist / (fromNode.orbitRadius * 1.4),
+                            1.0,
+                        );
+                        edge.line.material.color.setHSL(
+                            0.62 - tension * 0.42,
+                            0.9,
+                            0.55 + tension * 0.3,
+                        );
+                        edge.line.material.opacity = edge.isCoreEdge
+                            ? 0.75 + tension * 0.2
+                            : 0.55 + tension * 0.3;
+                    } else if (isTraversed) {
+                        // LLM traversal — purple glow
+                        edge.line.material.color.setHex(0xa259ff);
+                        edge.line.material.opacity = 0.5;
+                    } else {
+                        // Invisible — but keep a ghost trace for isolated nodes so you see the tether fading
+                        edge.line.material.opacity =
+                            fromNode.isIsolated && edge.isCoreEdge
+                                ? Math.max(0, 0.12 - fromPos.length() / 60)
+                                : 0.0;
+                    }
+                });
+
+                controls.update();
+                composer.render();
+            }
+
+            animate();
+
+            // ─── resize ───────────────────────────────────────────────
+            window.addEventListener("resize", () => {
+                camera.aspect = innerWidth / innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(innerWidth, innerHeight);
+                composer.setSize(innerWidth, innerHeight);
+            });
+        </script>
+    </body>
+</html>
