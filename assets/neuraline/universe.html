@@ -185,11 +185,6 @@
     </head>
     <body>
         <div id="hud">
-            <div id="wordmark">
-                <h1>Neuraline</h1>
-                <span>Knowledge Universe</span>
-            </div>
-
             <div id="llm-badge">
                 <div id="llm-dot"></div>
                 <span id="llm-label">Idle</span>
@@ -361,7 +356,7 @@
                 // ── LAYER 1: 6000 distant stars, world space r=600–900 ──────────────
                 // ~40% concentrated in Milky Way band. Fixed-ish size via large constant.
                 (function layer1() {
-                    const N = 6000;
+                    const N = 500;
                     const pos = new Float32Array(N * 3);
                     const col = new Float32Array(N * 3);
                     const sz = new Float32Array(N);
@@ -378,7 +373,7 @@
                         col[i * 3 + 1] = c.g;
                         col[i * 3 + 2] = c.b;
                         const t = Math.pow(Math.random(), 3.5); // power-law: mostly tiny
-                        sz[i] = 1.0 + t * 5.0;
+                        sz[i] = 0.2 + t * 0.5;
                         br[i] = 0.35 + t * 0.65;
                     }
 
@@ -432,7 +427,7 @@
                 // ── LAYER 2: 600 mid-field stars, r=120–280 ─────────────────────────
                 // Parallax naturally as camera orbits. Perspective constant 1800 (was 120).
                 (function layer2() {
-                    const N = 600;
+                    const N = 100;
                     const pos = new Float32Array(N * 3);
                     const col = new Float32Array(N * 3);
                     const sz = new Float32Array(N);
@@ -453,7 +448,7 @@
                         col[i * 3 + 1] = c.g;
                         col[i * 3 + 2] = c.b;
                         const t = Math.pow(Math.random(), 2.8);
-                        sz[i] = 1.5 + t * 4.0;
+                        sz[i] = 0.2 + t * 0.3;
                         br[i] = 0.3 + t * 0.6;
                     }
 
@@ -502,9 +497,9 @@
                     STAR_MAT_REFS.push(mat);
                 })();
 
-                // ── LAYER 3: 28 hero "named" stars — Sirius, Vega, Betelgeuse ───────
+                // ── LAYER 3: hero "named" stars ───────
                 (function layer3() {
-                    const N = 28;
+                    const N = 5;
                     const pos = new Float32Array(N * 3);
                     const col = new Float32Array(N * 3);
                     const sz = new Float32Array(N);
@@ -528,7 +523,7 @@
                         col[i * 3] = c.r;
                         col[i * 3 + 1] = c.g;
                         col[i * 3 + 2] = c.b;
-                        sz[i] = 7.0 + Math.random() * 10.0;
+                        sz[i] = 0.5 + Math.random() * 1.0;
                         br[i] = 0.75 + Math.random() * 0.25;
                     }
 
@@ -1002,8 +997,12 @@
 
                 controls.enabled = false;
 
-                // Flutter callback
-                if (window.FlutterBridge) {
+                // Flutter callback - webview_windows
+                if (window.chrome && window.chrome.webview) {
+                    window.chrome.webview.postMessage(
+                        JSON.stringify({ event: "nodeClick", id: node.id }),
+                    );
+                } else if (window.FlutterBridge) {
                     window.FlutterBridge.postMessage(
                         JSON.stringify({ event: "nodeClick", id: node.id }),
                     );
@@ -1026,6 +1025,41 @@
                 }
                 dragNode = null;
                 controls.enabled = true;
+            });
+
+            // Right-click context menu
+            renderer.domElement.addEventListener("contextmenu", (e) => {
+                e.preventDefault();
+                const rect = renderer.domElement.getBoundingClientRect();
+                const mouseX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+                const mouseY = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+                raycaster.setFromCamera(
+                    new THREE.Vector2(mouseX, mouseY),
+                    camera,
+                );
+                const hits = raycaster.intersectObjects(
+                    nodesGroup.children,
+                    false,
+                );
+                if (hits.length) {
+                    const node = allNodes.find(
+                        (n) => n.mesh === hits[0].object,
+                    );
+                    if (node) {
+                        const msg = JSON.stringify({
+                            event: "nodeRightClick",
+                            id: node.id,
+                            title: node.title,
+                            x: e.clientX,
+                            y: e.clientY,
+                        });
+                        if (window.chrome && window.chrome.webview) {
+                            window.chrome.webview.postMessage(msg);
+                        } else if (window.FlutterBridge) {
+                            window.FlutterBridge.postMessage(msg);
+                        }
+                    }
+                }
             });
 
             // Touch support
