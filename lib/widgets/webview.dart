@@ -4,19 +4,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:webview_windows/webview_windows.dart';
 
-class CoreWebView extends StatefulWidget {
+class NeuralineWebView extends StatefulWidget {
   final void Function(String nodeId)? onNodeClick;
   final void Function(String nodeId, String title, double x, double y)?
   onNodeRightClick;
 
-  const CoreWebView({super.key, this.onNodeClick, this.onNodeRightClick});
+  const NeuralineWebView({super.key, this.onNodeClick, this.onNodeRightClick});
 
   @override
-  CoreWebViewState createState() => CoreWebViewState();
+  NeuralineWebViewState createState() => NeuralineWebViewState();
 }
 
-class CoreWebViewState extends State<CoreWebView> {
-  // Use WebviewController from webview_windows
+class NeuralineWebViewState extends State<NeuralineWebView> {
   final WebviewController _controller = WebviewController();
   bool _isInitialized = false;
 
@@ -28,27 +27,23 @@ class CoreWebViewState extends State<CoreWebView> {
 
   Future<void> _loadMainInterface() async {
     if (Platform.isWindows) {
-      String content = await rootBundle.loadString(
-        'assets/neuraline/universe.html',
-      );
-      await _controller.loadStringContent(content);
-    } else {
-      //await _controller.loadFlutterAsset('assets/index.html');
+      try {
+        String content = await rootBundle.loadString(
+          'assets/neuraline/universe.html',
+        );
+        await _controller.loadStringContent(content);
+      } catch (e) {
+        debugPrint('Error loading HTML: $e');
+      }
     }
   }
 
   Future<void> _initController() async {
     try {
-      // 1. Initialize the controller
       await _controller.initialize();
 
-      // 2. Set up the JavaScript Message Handler
-      // In webview_windows, messages are received via a stream
-      debugPrint('Setting up webMessage listener...');
       _controller.webMessage.listen((dynamic message) {
-        debugPrint('FlutterBridge received: $message');
         try {
-          // The message is usually already a Map if sent correctly from JS
           final data = message is String ? jsonDecode(message) : message;
           final event = data['event'] as String?;
 
@@ -67,7 +62,6 @@ class CoreWebViewState extends State<CoreWebView> {
         }
       });
 
-      // 3. Configure appearance and Load URL
       await _controller.setBackgroundColor(Colors.black);
       await _loadMainInterface();
 
@@ -80,7 +74,6 @@ class CoreWebViewState extends State<CoreWebView> {
     }
   }
 
-  // Use executeScript instead of runJavaScript
   void search(String query) {
     _controller.executeScript('window.neuraline?.focusNode("$query")');
   }
@@ -100,7 +93,6 @@ class CoreWebViewState extends State<CoreWebView> {
       );
     }
 
-    // Use the Webview widget from the windows package
     return Webview(_controller);
   }
 

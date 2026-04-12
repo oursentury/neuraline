@@ -1,20 +1,19 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:hux/hux.dart';
 import 'package:window_manager/window_manager.dart';
-import 'package:forui/forui.dart';
 
-class TitleBar extends ConsumerStatefulWidget {
+class TitleBar extends StatefulWidget {
   final List<Widget>? titleBarButtons;
   const TitleBar({super.key, this.titleBarButtons});
   @override
-  ConsumerState<TitleBar> createState() => _DashTitlebarState();
+  State<TitleBar> createState() => _DashTitlebarState();
 }
 
-class _DashTitlebarState extends ConsumerState<TitleBar> {
-  bool _isMaximized = false;
+class _DashTitlebarState extends State<TitleBar> {
+  bool isMaximized = false;
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return SizedBox(
       height: 40,
       child: Row(
         children: [
@@ -33,42 +32,42 @@ class _DashTitlebarState extends ConsumerState<TitleBar> {
           ),
           Container(
             alignment: Alignment.center,
-            child: FButton.icon(
+            child: HuxButton(
               variant: .ghost,
               child: Container(
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: Colors.grey
+                  color: Colors.grey,
                 ),
                 height: 10,
                 width: 10,
               ),
-              onPress: () => windowManager.minimize(),
+              onPressed: () => windowManager.minimize(),
             ),
           ),
           SizedBox(width: 5),
           Container(
             alignment: Alignment.center,
-            child: FButton.icon(
+            child: HuxButton(
               variant: .ghost,
               child: Container(
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: Colors.grey
+                  color: Colors.grey,
                 ),
                 height: 10,
                 width: 10,
               ),
-              onPress: () async {
+              onPressed: () async {
                 if (await windowManager.isMaximized()) {
                   await windowManager.unmaximize();
                   setState(() {
-                    _isMaximized = false;
+                    isMaximized = false;
                   });
                 } else {
                   await windowManager.maximize();
                   setState(() {
-                    _isMaximized = true;
+                    isMaximized = true;
                   });
                 }
               },
@@ -77,36 +76,25 @@ class _DashTitlebarState extends ConsumerState<TitleBar> {
           SizedBox(width: 5),
           Container(
             alignment: Alignment.center,
-            child: FButton.icon(
+            child: HuxButton(
               variant: .ghost,
               child: Container(
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: Colors.redAccent
+                  color: Colors.redAccent,
                 ),
                 height: 10,
                 width: 10,
               ),
-              onPress: () async {
+              onPressed: () async {
                 try {
                   final statusMessage = ValueNotifier<String>(
                     'Detaching instance...',
                   );
 
-                  showFToast(
-                    context: context,
-                    alignment: FToastAlignment.topRight,
-                    duration: const Duration(seconds: 5),
-                    title: ValueListenableBuilder<String>(
-                      valueListenable: statusMessage,
-                      builder: (context, message, _) => Text(message),
-                    ),
-                    suffixBuilder: (context, entry) =>
-                        const FCircularProgress(),
+                  context.showHuxSnackbar(
+                    message: statusMessage.value,
                   );
-
-                  await Future.delayed(const Duration(seconds: 1));
-                  statusMessage.value = 'Flushing offline data...';
 
                   await Future.delayed(const Duration(seconds: 1));
                   statusMessage.value = 'Shutting Engine down...';

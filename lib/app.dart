@@ -1,16 +1,18 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:hux/hux.dart';
 import 'package:neuraline/core/home.dart';
 
-class NeuralineApp extends ConsumerWidget {
+class NeuralineApp extends StatelessWidget {
   const NeuralineApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      //theme: neuralineTheme,
-      home: const HomePage(),
+
+      theme: HuxTheme.lightTheme,
+      darkTheme: HuxTheme.darkTheme,
+      home: HomePage(),
     );
   }
 }

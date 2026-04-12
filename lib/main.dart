@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:neuraline/logic/neuraline.dart';
+import 'package:neuraline/widgets/sidebar/logic/bar_state.dart';
 import 'app.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -18,5 +20,13 @@ Future<void> main() async {
     await windowManager.show();
     await windowManager.focus();
   });
-  runApp(const ProviderScope(child: NeuralineApp()));
+  runApp(
+    MultiBlocProvider(
+      providers: [
+        BlocProvider(create: (context) => NeuralineCubit()..initialize()),
+        BlocProvider(create: (context) => SidebarCubit(),)
+      ],
+      child: NeuralineApp(),
+    ),
+  );
 }
