@@ -1,0 +1,175 @@
+{
+  "_note1": "KEEP THIS FILE! Check it into a version control system (VCS) like git.",
+  "_note2": "ObjectBox manages crucial IDs for your object model. See docs for details.",
+  "_note3": "If you have VCS merge conflicts, you must resolve them according to ObjectBox docs.",
+  "entities": [
+    {
+      "id": "1:8730464482247026966",
+      "lastPropertyId": "6:3456318410121707313",
+      "name": "NoteReference",
+      "properties": [
+        {
+          "id": "1:1346202533929363091",
+          "name": "id",
+          "type": 6,
+          "flags": 1
+        },
+        {
+          "id": "2:6215040003188589891",
+          "name": "sourceNoteId",
+          "indexId": "1:6587225193905216539",
+          "type": 11,
+          "flags": 520,
+          "relationTarget": "NeuralineNote"
+        },
+        {
+          "id": "3:7211352850815610869",
+          "name": "targetNoteId",
+          "indexId": "2:7498477922286519957",
+          "type": 11,
+          "flags": 520,
+          "relationTarget": "NeuralineNote"
+        },
+        {
+          "id": "4:6847836606563754089",
+          "name": "referencedText",
+          "type": 9
+        },
+        {
+          "id": "5:4857051442767016876",
+          "name": "selectionPath",
+          "type": 9
+        },
+        {
+          "id": "6:3456318410121707313",
+          "name": "createdAt",
+          "type": 10
+        }
+      ],
+      "relations": []
+    },
+    {
+      "id": "2:5659482888224561510",
+      "lastPropertyId": "12:589454576428194814",
+      "name": "NeuralineNote",
+      "properties": [
+        {
+          "id": "1:7349162546398421884",
+          "name": "id",
+          "type": 6,
+          "flags": 1
+        },
+        {
+          "id": "2:5650509689361841972",
+          "name": "title",
+          "indexId": "3:438593062325763146",
+          "type": 9,
+          "flags": 2048
+        },
+        {
+          "id": "3:2351753572712750993",
+          "name": "createdAt",
+          "indexId": "4:8013708717987754216",
+          "type": 10,
+          "flags": 8
+        },
+        {
+          "id": "4:1747908713345709729",
+          "name": "lastModified",
+          "indexId": "5:3274143482379027012",
+          "type": 10,
+          "flags": 8
+        },
+        {
+          "id": "5:2658514256515976268",
+          "name": "contentJson",
+          "type": 9
+        },
+        {
+          "id": "6:7191456616928944454",
+          "name": "tags",
+          "type": 30
+        },
+        {
+          "id": "7:5221872707375968896",
+          "name": "isFavorite",
+          "indexId": "6:8434804702381944385",
+          "type": 1,
+          "flags": 8
+        },
+        {
+          "id": "8:4666559792208783383",
+          "name": "sentiment",
+          "indexId": "7:7718147060124928318",
+          "type": 9,
+          "flags": 2048
+        },
+        {
+          "id": "9:7089395104179765628",
+          "name": "vectorEmbedding",
+          "indexId": "8:4828558914369952645",
+          "type": 28,
+          "flags": 8
+        },
+        {
+          "id": "10:4124694608934673890",
+          "name": "customMetadataJson",
+          "type": 9
+        },
+        {
+          "id": "11:3798699934206267100",
+          "name": "folderPath",
+          "indexId": "10:7942551858581424026",
+          "type": 9,
+          "flags": 2048
+        },
+        {
+          "id": "12:589454576428194814",
+          "name": "folderId",
+          "indexId": "11:2406262324531957922",
+          "type": 11,
+          "flags": 520,
+          "relationTarget": "NeuralineFolder"
+        }
+      ],
+      "relations": []
+    },
+    {
+      "id": "3:8270312718244965249",
+      "lastPropertyId": "3:4089286364556621064",
+      "name": "NeuralineFolder",
+      "properties": [
+        {
+          "id": "1:7260628708190654473",
+          "name": "id",
+          "type": 6,
+          "flags": 1
+        },
+        {
+          "id": "2:3363760044226845818",
+          "name": "name",
+          "indexId": "9:4912841505773744800",
+          "type": 9,
+          "flags": 2048
+        },
+        {
+          "id": "3:4089286364556621064",
+          "name": "colorHex",
+          "type": 9
+        }
+      ],
+      "relations": []
+    }
+  ],
+  "lastEntityId": "3:8270312718244965249",
+  "lastIndexId": "11:2406262324531957922",
+  "lastRelationId": "0:0",
+  "lastSequenceId": "0:0",
+  "modelVersion": 5,
+  "modelVersionParserMinimum": 5,
+  "retiredEntityUids": [],
+  "retiredIndexUids": [],
+  "retiredPropertyUids": [],
+  "retiredRelationUids": [],
+  "version": 1
+}

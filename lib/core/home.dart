@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:hux/hux.dart';
+import 'package:neuraline/core/features/editor.dart';
 import 'package:neuraline/logic/neuraline.dart';
 import 'package:neuraline/theming/colors.dart';
 import 'package:neuraline/widgets/sidebar/sidebar.dart';
@@ -7,10 +9,12 @@ import 'package:neuraline/widgets/titlebar.dart';
 import 'package:neuraline/widgets/webview.dart';
 import 'package:sdga_icons/sdga_icons.dart';
 
-class HomePage extends StatelessWidget {
-  HomePage({super.key});
 
-  final GlobalKey<NeuralineWebViewState> _sphereKey = GlobalKey();
+final GlobalKey<NeuralineWebViewState> sphereKey = GlobalKey();
+
+class HomePage extends StatelessWidget {
+  const HomePage({super.key});
+
 
   @override
   Widget build(BuildContext context) {
@@ -37,39 +41,122 @@ class HomePage extends StatelessWidget {
                         // Space for the Sidebar (Fixed 80px)
                         const SizedBox(width: 120),
 
-                        // The Editor Panel (Fixed 700px)
-                        if (activeState.showEditor)
-                          Container(
-                            width: 700,
-                            decoration: const BoxDecoration(
-                              color: Color(0xFF121212),
-                              border: Border(
-                                right: BorderSide(color: Colors.white10),
-                              ),
-                            ),
-                            child: Column(
-                              children: [
-                                // Editor Header (Fakes the alignment of the TitleBar)
-                                Container(
-                                  height: 40,
-                                  alignment: Alignment.centerLeft,
-                                  padding: const EdgeInsets.only(left: 16),
-                                  child: Text(
-                                    "EDITOR: ${activeState.selectedNodeId}",
-                                    style: const TextStyle(
-                                      color: Colors.white54,
-                                      fontSize: 12,
-                                    ),
+                        // The Editor Panel - animated width
+                        AnimatedContainer(
+                          duration: const Duration(milliseconds: 300),
+                          curve: Curves.easeInOut,
+                          width: activeState.showEditor ? 700 : 0,
+                          child: activeState.showEditor
+                              ? Container(
+                                  color: NeuralineColors.editorBackground,
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Container(
+                                        padding: EdgeInsets.fromLTRB(
+                                          5,
+                                          5,
+                                          5,
+                                          5,
+                                        ),
+                                        height: 50,
+                                        decoration: BoxDecoration(
+                                          color:
+                                              NeuralineColors.editorBackground,
+                                          border: Border(
+                                            bottom: BorderSide(
+                                              color: NeuralineColors.border,
+                                              width: 0.3,
+                                            ),
+                                          ),
+                                        ),
+                                        child: Row(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.end,
+                                          children: [
+                                            Padding(
+                                              padding: const EdgeInsets.fromLTRB(35.0, 0.0, 0.0, 0.0),
+                                              child: Row(
+                                                children: [
+                                                  Text("Node Title: ", style: TextStyle(fontWeight: FontWeight.w500, fontSize: 14),),
+                                                  Text("", style: TextStyle(fontWeight: FontWeight.w400, fontSize: 14), maxLines: 1, overflow: TextOverflow.ellipsis,),
+                                                ],
+                                              ),
+                                            ),
+                                            Expanded(child: SizedBox()),
+                                            HuxButton(
+                                              variant: .ghost,
+                                              onPressed: () => context
+                                                  .read<NeuralineCubit>()
+                                                  .closeEditor(),
+                                              child: Container(
+                                                decoration: BoxDecoration(
+                                                  shape: BoxShape.circle,
+                                                  color: Colors.redAccent,
+                                                ),
+                                                height: 10,
+                                                width: 10,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(height: 10),
+                                      Expanded(
+                                        child: Padding(
+                                          padding: EdgeInsets.fromLTRB(
+                                            20,
+                                            20,
+                                            20,
+                                            20,
+                                          ),
+                                          child: NeuralineNoteEditor(
+                                            noteId: 0,
+                                            initialContent: "",
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 10),
+                                      Container(
+                                        padding: EdgeInsets.fromLTRB(
+                                          5,
+                                          5,
+                                          5,
+                                          5,
+                                        ),
+                                        height: 50,
+                                        decoration: BoxDecoration(
+                                          color:
+                                              NeuralineColors.editorBackground,
+                                          border: Border(
+                                            top: BorderSide(
+                                              color: NeuralineColors.border,
+                                              width: 0.3,
+                                            ),
+                                          ),
+                                        ),
+                                        child: Row(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.end,
+                                          children: [
+                                            Padding(
+                                              padding: const EdgeInsets.fromLTRB(35.0, 0.0, 0.0, 0.0),
+                                              child: Row(
+                                                children: [
+                                                  Text("Reference Count: 27, Links: 2", style: TextStyle(fontWeight: FontWeight.w500, fontSize: 14),),
+                                                ],
+                                              ),
+                                            ),
+                                            Expanded(child: SizedBox()),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                ),
-                                const Expanded(
-                                  child: Center(
-                                    child: Text("Markdown Editor Content"),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
+                                )
+                              : const SizedBox.shrink(),
+                        ),
 
                         // The WebView Area (Remaining space)
                         Expanded(
@@ -80,31 +167,32 @@ class HomePage extends StatelessWidget {
                               const TitleBar(),
 
                               Expanded(
-                                child:
-                                    BlocListener<
-                                      NeuralineCubit,
-                                      NeuralineState
-                                    >(
-                                      listenWhen: (prev, curr) =>
-                                          curr is NeuralineActive &&
-                                          (prev is! NeuralineActive ||
-                                              prev.selectedNodeId !=
-                                                  curr.selectedNodeId),
-                                      listener: (context, state) {
-                                        if (state is NeuralineActive &&
-                                            state.selectedNodeId != null) {
-                                          _sphereKey.currentState?.focusNode(
-                                            state.selectedNodeId!,
-                                          );
-                                        }
-                                      },
-                                      child: NeuralineWebView(
-                                        key: _sphereKey,
-                                        onNodeClick: (id) => context
-                                            .read<NeuralineCubit>()
-                                            .selectNode(id),
-                                      ),
-                                    ),
+                                child: BlocListener<NeuralineCubit, NeuralineState>(
+                                  listenWhen: (prev, curr) =>
+                                      curr is NeuralineActive &&
+                                      (prev is! NeuralineActive ||
+                                          prev.selectedNodeId !=
+                                              curr.selectedNodeId),
+                                  listener: (context, state) {
+                                    if (state is NeuralineActive &&
+                                        state.selectedNodeId != null) {
+                                      // Keep node selected while editor is open
+                                      sphereKey.currentState?.selectNode(
+                                        state.selectedNodeId!,
+                                      );
+                                    }
+                                  },
+                                  child: NeuralineWebView(
+                                    key: sphereKey,
+                                    onNodeClick: (id) {
+                                      context.read<NeuralineCubit>().selectNode(
+                                        id,
+                                      );
+                                      // Keep it selected
+                                      sphereKey.currentState?.selectNode(id);
+                                    },
+                                  ),
+                                ),
                               ),
                             ],
                           ),
@@ -134,13 +222,24 @@ List<SidebarGroup> getSidebarGroups() {
       items: [
         SidebarItemParentData(
           label: 'Neuraline',
-          icon: SDGAIcon(SDGAIconsBulk.chip, color: NeuralineColors.foreground,),
+          icon: SDGAIconsBulk.chip,
           guard: () => true,
-          subItems: [],
+          subItems: [
+            SidebarItemData(
+              label: 'Whisper to Core',
+              icon: SDGAIconsBulk.aiInnovation01,
+              guard: () => true,
+            ),
+            SidebarItemData(
+              label: 'Advanced Search',
+              icon: SDGAIconsBulk.aiSearch,
+              guard: () => true,
+            ),
+          ],
         ),
         SidebarItemParentData(
           label: 'Universe Controls',
-          icon: SDGAIcon(SDGAIconsBulk.grid, color: NeuralineColors.foreground,),
+          icon: SDGAIconsBulk.grid,
           guard: () => true,
           subItems: [],
         ),
@@ -150,13 +249,34 @@ List<SidebarGroup> getSidebarGroups() {
       items: [
         SidebarItemParentData(
           label: 'Library',
-          icon: SDGAIcon(SDGAIconsBulk.libraries, color: NeuralineColors.foreground,),
+          icon: SDGAIconsBulk.libraries,
           guard: () => true,
-          subItems: [],
+          subItems: [
+            SidebarItemData(
+              label: 'Create New',
+              icon: SDGAIconsBulk.addCircle,
+              guard: () => true,
+            ),
+            SidebarItemData(
+              label: 'Trashed Ideas',
+              icon: SDGAIconsBulk.delete03,
+              guard: () => true,
+            ),
+            SidebarItemData(
+              label: 'Workspace',
+              icon: SDGAIconsBulk.archive02,
+              guard: () => true,
+            ),
+            SidebarItemData(
+              label: 'Nodes Manager',
+              icon: SDGAIconsBulk.keyframesMultipleAdd,
+              guard: () => true,
+            ),
+          ],
         ),
         SidebarItemParentData(
           label: 'Tasks',
-          icon: SDGAIcon(SDGAIconsBulk.checkList, color: NeuralineColors.foreground,),
+          icon: SDGAIconsBulk.checkList,
           guard: () => true,
           subItems: [],
         ),

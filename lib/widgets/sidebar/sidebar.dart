@@ -1,214 +1,309 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:hux/hux.dart';
 import 'package:neuraline/theming/colors.dart';
+import 'package:neuraline/widgets/sidebar/logic/bar_state.dart';
 import 'package:sdga_icons/sdga_icons.dart';
 
 class SidebarItemData {
   final String label;
   final IconData icon;
-  final String path;
   final bool Function() guard;
-  final String? badge;
 
   SidebarItemData({
     required this.label,
     required this.icon,
-    required this.path,
     required this.guard,
-    this.badge,
   });
 }
 
 class SidebarItemParentData {
   final String label;
-  final SDGAIcon icon;
-  final bool Function() guard;
+  final IconData icon; // Store IconData to control colors in UI
   final List<SidebarItemData> subItems;
-  final String? badge;
+  final bool Function() guard;
 
   SidebarItemParentData({
     required this.label,
     required this.icon,
-    required this.guard,
     required this.subItems,
-    this.badge,
+    required this.guard,
   });
 }
 
 class SidebarGroup {
   final String? title;
   final List<SidebarItemParentData> items;
-
   SidebarGroup({this.title, required this.items});
 }
 
-class Sidebar extends StatefulWidget {
+class Sidebar extends StatelessWidget {
   final List<SidebarGroup> groups;
   const Sidebar({super.key, required this.groups});
 
   @override
-  State<Sidebar> createState() => _SidebarState();
-}
-
-class _SidebarState extends State<Sidebar> {
-  bool isExpanded = false;
-  bool isDoneAnimating = false;
-  @override
   Widget build(BuildContext context) {
-    return Container(
-      height: double.infinity,
-      child: Row(
-        children: [
-          Container(
-            decoration: BoxDecoration(
-              border: Border(
-                right: BorderSide(color: NeuralineColors.border, width: 0.3),
-              ),
-            ),
-            constraints: BoxConstraints(minWidth: 40),
-            child: Padding(
-              padding: EdgeInsetsGeometry.fromLTRB(5, 5, 5, 5),
-              child: IntrinsicWidth(
-                child: Column(
-                  children: [
-                    HuxButton(
-                      variant: .ghost,
-                      child: SDGAIcon(
-                        SDGAIconsBulk.userCircle,
-                        color: NeuralineColors.foreground,
-                      ),
-                      onPressed: () {},
-                    ),
-                    Divider(thickness: 0.9),
-                    ...widget.groups.map((group) {
-                      return Column(
-                        children: [
-                          ...group.items.map((item) {
-                            return HuxButton(
-                              variant: .ghost,
-                              child: item.icon,
-                              onPressed: () {},
-                            );
-                          }),
-                          Divider(thickness: 0.9),
-                        ],
-                      );
-                    }),
-                  ],
+    return BlocBuilder<SidebarCubit, SidebarState>(
+      builder: (context, state) {
+        // Accessing the active parent for the secondary rail title
+        final activeParent = groups[state.selectedParentGroupIndex]
+            .items[state.selectedParentIndex];
+
+        final itemsBeforeGroup = groups
+            .take(state.selectedParentGroupIndex)
+            .fold(0, (sum, g) => sum + g.items.length);
+
+        return Row(
+          children: [
+            // --- RAIL 1: GLOBAL NAVIGATION (60px) ---
+            Container(
+              width: 60,
+              decoration: BoxDecoration(
+                border: Border(
+                  right: BorderSide(color: NeuralineColors.border, width: 0.3),
                 ),
               ),
-            ),
-          ),
-          AnimatedContainer(
-            duration: const Duration(milliseconds: 100),
-            curve: Curves.easeInOut,
-            onEnd: () {
-              setState(() {
-                isDoneAnimating = true;
-              });
-            },
-            decoration: BoxDecoration(
-              border: Border(
-                right: BorderSide(color: NeuralineColors.border, width: 0.3),
-                left: BorderSide(color: NeuralineColors.border, width: 0.3),
-              ),
-              color: NeuralineColors.backdrop
-            ),
-            constraints: BoxConstraints(
-              minWidth: 40,
-              maxWidth: isExpanded ? 400 : 80,
-              minHeight: MediaQuery.of(context).size.height - 42,
-            ),
-            child: IntrinsicWidth(
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  const SizedBox(height: 12),
+                  // Profile
+                  HuxButton(
+                    variant: .ghost,
+                    onPressed: () {},
+                    child: const SDGAIcon(
+                      SDGAIconsBulk.userCircle,
+                      color: NeuralineColors.foreground,
+                    ),
+                  ),
+                  // This divider and padding total approx 17px (8 top + 8 bottom + 1 thickness)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    child: Divider(thickness: 0.5, height: 1),
+                  ),
+
                   Expanded(
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.vertical,
-                      child: Padding(
-                        padding: const EdgeInsetsGeometry.fromLTRB(5, 5, 5, 5),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 0.0,
-                              ),
-                              child: Row(
-                                children: [
-                                  if (isExpanded == true &&
-                                      isDoneAnimating == true) ...[
-                                    Padding(
-                                      padding: EdgeInsetsGeometry.fromLTRB(
-                                        11,
-                                        0,
-                                        0,
-                                        5,
-                                      ),
-                                      child: Text(
-                                        widget.groups[0].items[0].label,
-                                        style: TextStyle(
-                                          color: NeuralineColors.foreground,
-                                        ),
-                                      ),
-                                    ),
-                                    SizedBox(width: 70),
-                                  ],
-                                  HuxButton(
-                                    variant: .ghost,
-                                    onPressed: () {
-                                      setState(() {
-                                        isExpanded = !isExpanded;
-                                        isDoneAnimating = false;
-                                      });
-                                    },
-                                    child: isExpanded == true
-                                        ? SDGAIcon(
-                                            SDGAIconsBulk.sidebarRight,
-                                            color: NeuralineColors.foreground,
-                                          )
-                                        : SDGAIcon(
-                                            SDGAIconsBulk.sidebarLeft,
-                                            color: NeuralineColors.foreground,
-                                          ),
-                                  ),
-                                ],
-                              ),
+                    child: Stack(
+                      alignment: Alignment.topCenter,
+                      children: [
+                        // --- THE SLIDING INDICATOR ---
+                        AnimatedPositioned(
+                          duration: const Duration(milliseconds: 300),
+                          curve: Curves.easeOutBack,
+                          // DYNAMIC OFFSET CALCULATION:
+                          // 48px per icon (40px button + 8px padding)
+                          // + 17px for EVERY group divider that comes BEFORE the selected item
+                          // Sum up items in all groups before the selected one
+
+                          // Each item = 48px, each group divider = 17px
+                          top:
+                              ((itemsBeforeGroup + state.selectedParentIndex) *
+                                  49.0) +
+                              (state.selectedParentGroupIndex * 17.0),
+                          child: Container(
+                            width: 44,
+                            height: 44,
+                            decoration: BoxDecoration(
+                              color: Colors.white.withOpacity(0.1),
+                              borderRadius: BorderRadius.circular(10),
                             ),
-                            SizedBox(height: 10),
-                            isExpanded
-                                  ? Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 9.0,
-                                    ),
-                                    child: HuxInput(
-                                      hint: 'Search...',
-                                      prefixIcon: SDGAIcon(
-                                        SDGAIconsBulk.search01,
-                                      ),
-                                    ))
-                                  : HuxButton(
-                                      variant: .ghost,
-                                      onPressed: () {
-                                        setState(() {
-                                          isExpanded = !isExpanded;
-                                        });
-                                      },
-                                      child: SDGAIcon(SDGAIconsBulk.search01),
-                                    ),
-                            // The selected Parent Item's Sub Items
-                          ],
+                          ),
                         ),
-                      ),
+
+                        // --- THE BUTTONS ---
+                        ListView.builder(
+                          itemCount: groups.length,
+                          padding: EdgeInsets.zero,
+                          physics: const NeverScrollableScrollPhysics(),
+                          itemBuilder: (context, gIdx) {
+                            return Column(
+                              children: [
+                                ...groups[gIdx].items.asMap().entries.map((
+                                  entry,
+                                ) {
+                                  int iIdx = entry.key;
+                                  return Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 4,
+                                    ), // The 8px total padding
+                                    child: HuxButton(
+                                      variant: .ghost,
+                                      onPressed: () => context
+                                          .read<SidebarCubit>()
+                                          .selectParent(gIdx, iIdx),
+                                      child: SDGAIcon(
+                                        entry.value.icon,
+                                        color: NeuralineColors.foreground,
+                                      ),
+                                    ),
+                                  );
+                                }),
+                                // This is the divider that adds 17px to the Y-axis
+                                const Padding(
+                                  padding: EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 8,
+                                  ),
+                                  child: Divider(thickness: 0.5, height: 1),
+                                ),
+                              ],
+                            );
+                          },
+                        ),
+                      ],
                     ),
                   ),
                 ],
               ),
             ),
-          ),
-        ],
-      ),
+
+            // --- RAIL 2: CONTEXTUAL DRILL-DOWN ---
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 250),
+              curve: Curves.easeInOut,
+              width: state.isExpanded ? 280 : 70,
+              decoration: BoxDecoration(
+                color: NeuralineColors.backdrop,
+                border: Border(
+                  right: BorderSide(color: NeuralineColors.border, width: 0.3),
+                ),
+              ),
+              child: Column(
+                children: [
+                  // Header
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 20, 8, 10),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        if (state.isExpanded)
+                          Expanded(
+                            child: AnimatedOpacity(
+                              // Match the duration of your sidebar's AnimatedContainer
+                              duration: const Duration(milliseconds: 200),
+                              opacity: state.isExpanded ? 1.0 : 0.0,
+                              curve: Curves.easeInOut,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 12),
+                                child: Text(
+                                activeParent.label,
+                                maxLines: 1, // Ensure it stays on one line
+                                style: const TextStyle(
+                                  color: NeuralineColors.foreground,
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                                // Keep this for when the text is too long even in expanded mode
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            )),
+                          ),
+                        HuxButton(
+                          variant: .ghost,
+                          onPressed: () =>
+                              context.read<SidebarCubit>().toggleSidebar(),
+                          child: SDGAIcon(
+                            state.isExpanded
+                                ? SDGAIconsBulk.sidebarRight
+                                : SDGAIconsBulk.sidebarLeft,
+                            color: NeuralineColors.foreground,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  // Search Section
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(state.isExpanded ? 18 : 10, 0, 15, 0),
+                    child: state.isExpanded
+                        ? HuxInput(
+                            hint: 'Search...',
+                            prefixIcon: const SDGAIcon(SDGAIconsBulk.search01),
+                          )
+                        : HuxButton(
+                            variant: .ghost,
+                            onPressed: () =>
+                                context.read<SidebarCubit>().toggleSidebar(),
+                            child: const SDGAIcon(SDGAIconsBulk.search01),
+                          ),
+                  ),
+
+                  const SizedBox(height: 20),
+
+                  // Sub-Items List
+                  Expanded(
+                    child: ListView(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      children: activeParent.subItems.map((child) {
+                        // --- THE TOGGLE CHECK ---
+                        if (!state.isExpanded) {
+                          // COLLAPSED STATE: Just a clean, centered icon button
+                          return HuxButton(
+                              variant: .ghost,
+                              onPressed: () => context
+                                  .read<SidebarCubit>()
+                                  .toggleSidebar(), // Or your navigation
+                              child: SDGAIcon(
+                                child.icon,
+                                size: 20,
+                                color: NeuralineColors.foreground,
+                              ),
+                            );
+                        }
+
+                        // EXPANDED STATE: The full Tile with text
+                        return Padding(
+                          padding: const EdgeInsets.fromLTRB(8, 0, 5, 0),
+                          child: HuxButton(
+                            variant: .ghost,
+                            onPressed: () {},
+                            child: Row(
+                            mainAxisSize: MainAxisSize.min, // Prevents row from expanding to infinity
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 0),
+                                child: SDGAIcon(
+                                  child.icon,
+                                size: 20,
+                                color: NeuralineColors.foreground,
+                              )),
+                              // Use a conditional width for the spacer so it doesn't take space when collapsed
+                              SizedBox(width: state.isExpanded ? 10 : 0),
+
+                              // 1. Wrap in Expanded to tell the Text to only take available space
+                              // 2. Wrap in Visibility or a simple boolean to remove from layout when collapsed
+                              if (state.isExpanded)
+                                Expanded(
+                                  child: AnimatedOpacity(
+                                    duration: const Duration(milliseconds: 200),
+                                    opacity: state.isExpanded ? 1.0 : 0.0,
+                                    curve: Curves.easeInOut,
+                                    child: Padding(
+                                      padding: EdgeInsetsGeometry.fromLTRB(0,0,0,3),
+                                      child: Text(
+                                      child.label,
+                                      style: const TextStyle(
+                                        color: Colors.white70,
+                                        fontSize: 16,
+                                      ),
+                                      maxLines: 1,
+                                      softWrap: false, // Essential: stops text from trying to wrap to a second line
+                                      overflow: TextOverflow.clip, // 'clip' is smoother than 'ellipsis' during width animations
+                                    )),
+                                  ),
+                                ),
+                            ],
+                          )),
+                        );
+                      }).toList(),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }

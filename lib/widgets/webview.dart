@@ -38,6 +38,16 @@ class NeuralineWebViewState extends State<NeuralineWebView> {
     }
   }
 
+  /// Public method to allow Flutter logic to talk to the Chrome Bridge
+    Future<void> executeScript(String script) async {
+      if (!_isInitialized) return;
+      try {
+        await _controller.executeScript(script);
+      } catch (e) {
+        debugPrint('Error executing script: $e');
+      }
+    }
+
   Future<void> _initController() async {
     try {
       await _controller.initialize();
@@ -80,6 +90,22 @@ class NeuralineWebViewState extends State<NeuralineWebView> {
 
   void focusNode(String id) {
     _controller.executeScript('window.neuraline?.focusNode("$id")');
+  }
+
+  // Select and keep node highlighted
+  void selectNode(String nodeId) {
+    _controller.executeScript('window.neuraline?.selectNode("$nodeId")');
+  }
+
+  // Create new node
+  void createNode(Map<String, dynamic> nodeData) {
+    final json = jsonEncode(nodeData);
+    _controller.executeScript('window.neuraline?.createNode($json)');
+  }
+
+  // Clear selection when editor closes
+  void clearSelectedNode() {
+    _controller.executeScript('window.neuraline?.clearSelectedNode()');
   }
 
   @override
