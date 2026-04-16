@@ -6,6 +6,7 @@ import 'package:neuraline/core/models/objectbox/repositories/note_repository.dar
 import 'package:neuraline/logic/neuraline.dart';
 import 'package:neuraline/logic/notelist.dart';
 import 'package:neuraline/widgets/sidebar/logic/bar_state.dart';
+import 'package:neuraline/widgets/titlebar/logic/window_state.dart';
 import 'app.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -40,6 +41,7 @@ Future<void> main() async {
                 )..initialize(),
               ),
         BlocProvider(create: (context) => SidebarCubit(),),
+        BlocProvider(create: (context) => WindowStateCubit(),),
         BlocProvider(create: (context) => NoteListCubit(context.read<NoteRepository>())),
       ],
       child: NeuralineApp(),

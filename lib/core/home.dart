@@ -5,7 +5,8 @@ import 'package:neuraline/core/features/editor.dart';
 import 'package:neuraline/logic/neuraline.dart';
 import 'package:neuraline/theming/colors.dart';
 import 'package:neuraline/widgets/sidebar/sidebar.dart';
-import 'package:neuraline/widgets/titlebar.dart';
+import 'package:neuraline/widgets/titlebar/logic/window_state.dart';
+import 'package:neuraline/widgets/titlebar/titlebar.dart';
 import 'package:neuraline/widgets/webview.dart';
 import 'package:sdga_icons/sdga_icons.dart';
 
@@ -45,7 +46,9 @@ class HomePage extends StatelessWidget {
                         AnimatedContainer(
                           duration: const Duration(milliseconds: 300),
                           curve: Curves.easeInOut,
-                          width: activeState.showEditor ? 700 : 0,
+                          width: activeState.showEditor
+                          ? context.read<WindowStateCubit>().state is WindowMaximized ? 1000 : 700
+                          : 0,
                           child: activeState.showEditor
                               ? Container(
                                   color: NeuralineColors.editorBackground,
@@ -80,7 +83,24 @@ class HomePage extends StatelessWidget {
                                               child: Row(
                                                 children: [
                                                   Text("Node Title: ", style: TextStyle(fontWeight: FontWeight.w500, fontSize: 14),),
-                                                  Text("", style: TextStyle(fontWeight: FontWeight.w400, fontSize: 14), maxLines: 1, overflow: TextOverflow.ellipsis,),
+                                                  SizedBox(
+                                                    width: 500,
+                                                    child: Padding(
+                                                      padding: EdgeInsetsGeometry.fromLTRB(0, 0, 0, 13),
+                                                      child: TextFormField(
+                                                      initialValue: 'New Note Title',
+                                                      style: TextStyle(fontWeight: FontWeight.w500, fontSize: 14),
+                                                      decoration: InputDecoration(
+                                                          border: InputBorder.none,
+                                                          focusedBorder: InputBorder.none,
+                                                          enabledBorder: InputBorder.none,
+                                                          errorBorder: InputBorder.none,
+                                                          disabledBorder: InputBorder.none,
+                                                        ),
+                                                      maxLines: 1,
+                                                    ),
+                                                  ),
+                                                  )
                                                 ],
                                               ),
                                             ),

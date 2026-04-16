@@ -75,10 +75,7 @@ class _NeuralineNoteEditorState extends State<NeuralineNoteEditor> {
     return AppFlowyEditor(
       editorState: _editorState,
       editable: true,
-      characterShortcutEvents: [
-        ...standardCharacterShortcutEvents,
-        buildNeuralineMacroEngine(),
-      ],
+      characterShortcutEvents: neuralineCharacterShortcutEvents,
       editorStyle: EditorStyle.desktop(
         textStyleConfiguration: TextStyleConfiguration(),
         textSpanDecorator: defaultTextSpanDecoratorForAttribute,
