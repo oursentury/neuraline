@@ -14,7 +14,7 @@ class NeuralineIsStarting extends NeuralineState {}
 
 // Use this class for the "Main" app loop
 class NeuralineActive extends NeuralineState {
-  final String? selectedNodeId;
+  final int? selectedNodeId;
   final bool isTraversing;
 
   NeuralineActive({
@@ -26,7 +26,7 @@ class NeuralineActive extends NeuralineState {
   // This is the "Secret Sauce" - it copies the old state and changes only what you want
   NeuralineActive copyWith({
     bool? showEditor,
-    String? selectedNodeId,
+    int? selectedNodeId,
     bool? isTraversing,
   }) {
     return NeuralineActive(
@@ -68,7 +68,7 @@ class NeuralineCubit extends Cubit<NeuralineState> {
       // 2. Fetch Similarity Data from ObjectBox
       // We get the path of notes the AI is "visiting"
       // For now, we simulate with 3 IDs, but you'll use findSimilarNotes()
-      final neuralPath = ['10', '42', '7'];
+      final neuralPath = [10, 42, 7];
 
       // 3. Trigger the pulse and heat on the WebView
       _execute('window.neuraline.setTraversed(${jsonEncode(neuralPath)})');
@@ -87,7 +87,7 @@ class NeuralineCubit extends Cubit<NeuralineState> {
       ));
     }
 
-  void selectNode(String id) {
+  void selectNode(int id) {
     final currentState = state;
     if (currentState is NeuralineActive) {
       _execute('window.neuraline.focusNode("$id")');

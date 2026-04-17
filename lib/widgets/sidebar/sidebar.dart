@@ -174,12 +174,15 @@ class Sidebar extends StatelessWidget {
                 ),
               ),
               child: Column(
+                mainAxisAlignment: MainAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   // Header
                   Padding(
                     padding: const EdgeInsets.fromLTRB(10, 20, 8, 10),
                     child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      mainAxisAlignment: MainAxisAlignment.start,
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         if (state.isExpanded)
                           Expanded(
@@ -252,18 +255,17 @@ class Sidebar extends StatelessWidget {
 
                         // CASE 1: It's a dropdown/accordion
                         if (child.isDropdown == true) {
-                          return Padding(
-                            padding: const EdgeInsets.fromLTRB(8, 0, 5, 0),
-                            child: NeuralExpansionTile(
+                          return NeuralExpansionTile(
                               data: child,
                               isExpanded: state.isExpanded,
-                            ),
-                          );
+                            );
                         }
 
                         // CASE 2: It's a regular button (Your existing logic)
                         if (!state.isExpanded) {
-                          return HuxButton(
+                        return Container(
+                          alignment: Alignment.centerLeft,
+                          child: HuxButton(
                             variant: .ghost,
                             onPressed: () => context.read<SidebarCubit>().toggleSidebar(),
                             child: SDGAIcon(
@@ -271,11 +273,12 @@ class Sidebar extends StatelessWidget {
                               size: 20,
                               color: NeuralineColors.foreground,
                             ),
-                          );
+                          ),
+                        );
                         }
 
                         return Padding(
-                          padding: const EdgeInsets.fromLTRB(8, 0, 5, 0),
+                          padding: const EdgeInsets.fromLTRB(0, 0, 5, 0),
                           child: HuxButton(
                             variant: .ghost,
                             onPressed: child.onPressed,

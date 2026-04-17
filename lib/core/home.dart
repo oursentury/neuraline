@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:hux/hux.dart';
 import 'package:neuraline/core/features/editor.dart';
+import 'package:neuraline/core/models/note.dart';
 import 'package:neuraline/logic/neuraline.dart';
+import 'package:neuraline/logic/notelist.dart';
 import 'package:neuraline/theming/colors.dart';
 import 'package:neuraline/widgets/sidebar/sidebar.dart';
 import 'package:neuraline/widgets/titlebar/logic/window_state.dart';
@@ -287,7 +289,12 @@ class _HomePageState extends State<HomePage> {
                   // LAYER 2: THE SIDEBAR (FLOATING OVERLAY)
                   Align(
                     alignment: Alignment.centerLeft,
-                    child: Sidebar(groups: getSidebarGroups()),
+                    child: BlocBuilder<NoteListCubit, List<NeuralineNote>>(
+                      builder: (context, notes) {
+                        // 'notes' is now a reactive List<NeuralineNote> managed by the Cubit
+                        return Sidebar(groups: getSidebarGroups(context: context, notes: notes));
+                      },
+                    ),
                   ),
                 ],
               );
@@ -299,7 +306,7 @@ class _HomePageState extends State<HomePage> {
   }
 }
 
-List<SidebarGroup> getSidebarGroups() {
+List<SidebarGroup> getSidebarGroups({required BuildContext context, required List<NeuralineNote> notes}) {
   return [
     SidebarGroup(
       items: [
@@ -355,7 +362,20 @@ List<SidebarGroup> getSidebarGroups() {
               label: 'Workspace',
               onPressed: () {},
               isDropdown: true,
-              subItems: [],
+              subItems: notes
+                  .map(
+                    (note) => SidebarItemData(
+                      // Simple map now!
+                      label: note.title.isEmpty ? 'Untitled Note' : note.title,
+                      onPressed: () {
+                        // Navigate to this note
+                        context.read<NeuralineCubit>().selectNode(note.id);
+                      },
+                      icon: SDGAIconsBulk.note,
+                      guard: () => true,
+                    ),
+                  )
+                  .toList(),
               icon: SDGAIconsBulk.archive02,
               guard: () => true,
             ),

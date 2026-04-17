@@ -5,8 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:webview_windows/webview_windows.dart';
 
 class NeuralineWebView extends StatefulWidget {
-  final void Function(String nodeId)? onNodeClick;
-  final void Function(String nodeId, String title, double x, double y)?
+  final void Function(int nodeId)? onNodeClick;
+  final void Function(int nodeId, String title, double x, double y)?
   onNodeRightClick;
 
   const NeuralineWebView({super.key, this.onNodeClick, this.onNodeRightClick});
@@ -58,10 +58,10 @@ class NeuralineWebViewState extends State<NeuralineWebView> {
           final event = data['event'] as String?;
 
           if (event == 'nodeClick') {
-            final nodeId = data['id'] as String?;
-            widget.onNodeClick?.call(nodeId ?? '');
+            final nodeId = data['id'] as int?;
+            widget.onNodeClick?.call(nodeId ?? 0);
           } else if (event == 'nodeRightClick') {
-            final nodeId = data['id'] as String? ?? '';
+            final nodeId = data['id'] as int? ?? 0;
             final title = data['title'] as String? ?? '';
             final x = (data['x'] as num?)?.toDouble() ?? 0;
             final y = (data['y'] as num?)?.toDouble() ?? 0;
@@ -93,7 +93,7 @@ class NeuralineWebViewState extends State<NeuralineWebView> {
   }
 
   // Select and keep node highlighted
-  void selectNode(String nodeId) {
+  void selectNode(int nodeId) {
     _controller.executeScript('window.neuraline?.selectNode("$nodeId")');
   }
 
