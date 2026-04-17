@@ -8,12 +8,14 @@ import 'package:appflowy_editor/appflowy_editor.dart';
 
 class NeuralineNoteEditor extends StatefulWidget {
   final int noteId;
-  final String initialContent; // Expects JSON string or empty
+  final String initialContent;
+  final Function(int wordCount, int charCount)? onWordCountChanged;
 
   const NeuralineNoteEditor({
     super.key,
     required this.initialContent,
     required this.noteId,
+    this.onWordCountChanged,
   });
 
   @override
@@ -22,8 +24,12 @@ class NeuralineNoteEditor extends StatefulWidget {
 
 class _NeuralineNoteEditorState extends State<NeuralineNoteEditor> {
   late final EditorState _editorState;
+  late final WordCountService _wordCountService;
   StreamSubscription? _editorSubscription;
   Timer? _autosaveTimer;
+  Timer? _wordCountTimer;
+  int _lastWordCount = 0;
+  int _lastCharCount = 0;
 
   @override
   void initState() {
@@ -47,6 +53,21 @@ class _NeuralineNoteEditorState extends State<NeuralineNoteEditor> {
     _editorSubscription = _editorState.transactionStream.listen((transaction) {
       _triggerAutosave();
     });
+
+    _wordCountService = WordCountService(
+      editorState: _editorState,
+      debounceDuration: const Duration(milliseconds: 300),
+    );
+    _wordCountService.register();
+    _wordCountService.addListener(() {
+      final counters = _wordCountService.documentCounters;
+      if (counters.wordCount != _lastWordCount ||
+          counters.charCount != _lastCharCount) {
+        _lastWordCount = counters.wordCount;
+        _lastCharCount = counters.charCount;
+        widget.onWordCountChanged?.call(_lastWordCount, _lastCharCount);
+      }
+    });
   }
 
   void _triggerAutosave() {
@@ -65,6 +86,7 @@ class _NeuralineNoteEditorState extends State<NeuralineNoteEditor> {
   @override
   void dispose() {
     _autosaveTimer?.cancel();
+    _wordCountTimer?.cancel();
     _editorSubscription?.cancel();
     _editorState.dispose();
     super.dispose();

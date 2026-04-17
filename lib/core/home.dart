@@ -10,12 +10,18 @@ import 'package:neuraline/widgets/titlebar/titlebar.dart';
 import 'package:neuraline/widgets/webview.dart';
 import 'package:sdga_icons/sdga_icons.dart';
 
-
 final GlobalKey<NeuralineWebViewState> sphereKey = GlobalKey();
 
-class HomePage extends StatelessWidget {
+class HomePage extends StatefulWidget {
   const HomePage({super.key});
 
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  int _wordCount = 0;
+  int _charCount = 0;
 
   @override
   Widget build(BuildContext context) {
@@ -47,8 +53,11 @@ class HomePage extends StatelessWidget {
                           duration: const Duration(milliseconds: 300),
                           curve: Curves.easeInOut,
                           width: activeState.showEditor
-                          ? context.read<WindowStateCubit>().state is WindowMaximized ? 1000 : 700
-                          : 0,
+                              ? context.read<WindowStateCubit>().state
+                                        is WindowMaximized
+                                    ? 1000
+                                    : 700
+                              : 0,
                           child: activeState.showEditor
                               ? Container(
                                   color: NeuralineColors.editorBackground,
@@ -79,28 +88,63 @@ class HomePage extends StatelessWidget {
                                               MainAxisAlignment.end,
                                           children: [
                                             Padding(
-                                              padding: const EdgeInsets.fromLTRB(35.0, 0.0, 0.0, 0.0),
+                                              padding:
+                                                  const EdgeInsets.fromLTRB(
+                                                    35.0,
+                                                    0.0,
+                                                    0.0,
+                                                    0.0,
+                                                  ),
                                               child: Row(
                                                 children: [
-                                                  Text("Node Title: ", style: TextStyle(fontWeight: FontWeight.w500, fontSize: 14),),
+                                                  Text(
+                                                    "Node Title: ",
+                                                    style: TextStyle(
+                                                      fontWeight:
+                                                          FontWeight.w500,
+                                                      fontSize: 14,
+                                                    ),
+                                                  ),
                                                   SizedBox(
                                                     width: 500,
                                                     child: Padding(
-                                                      padding: EdgeInsetsGeometry.fromLTRB(0, 0, 0, 13),
+                                                      padding:
+                                                          EdgeInsetsGeometry.fromLTRB(
+                                                            0,
+                                                            0,
+                                                            0,
+                                                            13,
+                                                          ),
                                                       child: TextFormField(
-                                                      initialValue: 'New Note Title',
-                                                      style: TextStyle(fontWeight: FontWeight.w500, fontSize: 14),
-                                                      decoration: InputDecoration(
-                                                          border: InputBorder.none,
-                                                          focusedBorder: InputBorder.none,
-                                                          enabledBorder: InputBorder.none,
-                                                          errorBorder: InputBorder.none,
-                                                          disabledBorder: InputBorder.none,
+                                                        initialValue:
+                                                            'New Note Title',
+                                                        style: TextStyle(
+                                                          fontWeight:
+                                                              FontWeight.w500,
+                                                          fontSize: 14,
                                                         ),
-                                                      maxLines: 1,
+                                                        decoration:
+                                                            InputDecoration(
+                                                              border:
+                                                                  InputBorder
+                                                                      .none,
+                                                              focusedBorder:
+                                                                  InputBorder
+                                                                      .none,
+                                                              enabledBorder:
+                                                                  InputBorder
+                                                                      .none,
+                                                              errorBorder:
+                                                                  InputBorder
+                                                                      .none,
+                                                              disabledBorder:
+                                                                  InputBorder
+                                                                      .none,
+                                                            ),
+                                                        maxLines: 1,
+                                                      ),
                                                     ),
                                                   ),
-                                                  )
                                                 ],
                                               ),
                                             ),
@@ -134,6 +178,12 @@ class HomePage extends StatelessWidget {
                                           child: NeuralineNoteEditor(
                                             noteId: 0,
                                             initialContent: "",
+                                            onWordCountChanged: (words, chars) {
+                                              setState(() {
+                                                _wordCount = words;
+                                                _charCount = chars;
+                                              });
+                                            },
                                           ),
                                         ),
                                       ),
@@ -161,10 +211,23 @@ class HomePage extends StatelessWidget {
                                               MainAxisAlignment.end,
                                           children: [
                                             Padding(
-                                              padding: const EdgeInsets.fromLTRB(35.0, 0.0, 0.0, 0.0),
+                                              padding:
+                                                  const EdgeInsets.fromLTRB(
+                                                    35.0,
+                                                    0.0,
+                                                    0.0,
+                                                    0.0,
+                                                  ),
                                               child: Row(
                                                 children: [
-                                                  Text("Reference Count: 27, Links: 2", style: TextStyle(fontWeight: FontWeight.w500, fontSize: 14),),
+                                                  Text(
+                                                    "Reference Count: 27, Links: 2, Word Count: $_wordCount, Char Count: $_charCount",
+                                                    style: TextStyle(
+                                                      fontWeight:
+                                                          FontWeight.w500,
+                                                      fontSize: 14,
+                                                    ),
+                                                  ),
                                                 ],
                                               ),
                                             ),
@@ -247,11 +310,13 @@ List<SidebarGroup> getSidebarGroups() {
           subItems: [
             SidebarItemData(
               label: 'Whisper to Core',
+              onPressed: () {},
               icon: SDGAIconsBulk.aiInnovation01,
               guard: () => true,
             ),
             SidebarItemData(
               label: 'Advanced Search',
+              onPressed: () {},
               icon: SDGAIconsBulk.aiSearch,
               guard: () => true,
             ),
@@ -274,21 +339,31 @@ List<SidebarGroup> getSidebarGroups() {
           subItems: [
             SidebarItemData(
               label: 'Create New',
+              onPressed: () {},
               icon: SDGAIconsBulk.addCircle,
               guard: () => true,
             ),
             SidebarItemData(
               label: 'Trashed Ideas',
+              onPressed: () {},
+              isDropdown: true,
+              subItems: [],
               icon: SDGAIconsBulk.delete03,
               guard: () => true,
             ),
             SidebarItemData(
               label: 'Workspace',
+              onPressed: () {},
+              isDropdown: true,
+              subItems: [],
               icon: SDGAIconsBulk.archive02,
               guard: () => true,
             ),
             SidebarItemData(
               label: 'Nodes Manager',
+              isDropdown: true,
+              subItems: [],
+              onPressed: () {},
               icon: SDGAIconsBulk.keyframesMultipleAdd,
               guard: () => true,
             ),

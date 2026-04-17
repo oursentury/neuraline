@@ -7,11 +7,17 @@ import 'package:sdga_icons/sdga_icons.dart';
 
 class SidebarItemData {
   final String label;
+  final bool? isDropdown;
+  final List<SidebarItemData>? subItems;
+  final VoidCallback onPressed;
   final IconData icon;
   final bool Function() guard;
 
   SidebarItemData({
     required this.label,
+    this.isDropdown = false,
+    this.subItems,
+    required this.onPressed,
     required this.icon,
     required this.guard,
   });
@@ -183,19 +189,22 @@ class Sidebar extends StatelessWidget {
                               opacity: state.isExpanded ? 1.0 : 0.0,
                               curve: Curves.easeInOut,
                               child: Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 12),
-                                child: Text(
-                                activeParent.label,
-                                maxLines: 1, // Ensure it stays on one line
-                                style: const TextStyle(
-                                  color: NeuralineColors.foreground,
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.bold,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
                                 ),
-                                // Keep this for when the text is too long even in expanded mode
-                                overflow: TextOverflow.ellipsis,
+                                child: Text(
+                                  activeParent.label,
+                                  maxLines: 1, // Ensure it stays on one line
+                                  style: const TextStyle(
+                                    color: NeuralineColors.foreground,
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                  // Keep this for when the text is too long even in expanded mode
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ),
-                            )),
+                            ),
                           ),
                         HuxButton(
                           variant: .ghost,
@@ -214,7 +223,12 @@ class Sidebar extends StatelessWidget {
 
                   // Search Section
                   Padding(
-                    padding: EdgeInsets.fromLTRB(state.isExpanded ? 18 : 10, 0, 15, 0),
+                    padding: EdgeInsets.fromLTRB(
+                      state.isExpanded ? 18 : 10,
+                      0,
+                      15,
+                      0,
+                    ),
                     child: state.isExpanded
                         ? HuxInput(
                             hint: 'Search...',
@@ -235,65 +249,51 @@ class Sidebar extends StatelessWidget {
                     child: ListView(
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                       children: activeParent.subItems.map((child) {
-                        // --- THE TOGGLE CHECK ---
-                        if (!state.isExpanded) {
-                          // COLLAPSED STATE: Just a clean, centered icon button
-                          return HuxButton(
-                              variant: .ghost,
-                              onPressed: () => context
-                                  .read<SidebarCubit>()
-                                  .toggleSidebar(), // Or your navigation
-                              child: SDGAIcon(
-                                child.icon,
-                                size: 20,
-                                color: NeuralineColors.foreground,
-                              ),
-                            );
+
+                        // CASE 1: It's a dropdown/accordion
+                        if (child.isDropdown == true) {
+                          return Padding(
+                            padding: const EdgeInsets.fromLTRB(8, 0, 5, 0),
+                            child: NeuralExpansionTile(
+                              data: child,
+                              isExpanded: state.isExpanded,
+                            ),
+                          );
                         }
 
-                        // EXPANDED STATE: The full Tile with text
+                        // CASE 2: It's a regular button (Your existing logic)
+                        if (!state.isExpanded) {
+                          return HuxButton(
+                            variant: .ghost,
+                            onPressed: () => context.read<SidebarCubit>().toggleSidebar(),
+                            child: SDGAIcon(
+                              child.icon,
+                              size: 20,
+                              color: NeuralineColors.foreground,
+                            ),
+                          );
+                        }
+
                         return Padding(
                           padding: const EdgeInsets.fromLTRB(8, 0, 5, 0),
                           child: HuxButton(
                             variant: .ghost,
-                            onPressed: () {},
+                            onPressed: child.onPressed,
                             child: Row(
-                            mainAxisSize: MainAxisSize.min, // Prevents row from expanding to infinity
-                            children: [
-                              Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 0),
-                                child: SDGAIcon(
-                                  child.icon,
-                                size: 20,
-                                color: NeuralineColors.foreground,
-                              )),
-                              // Use a conditional width for the spacer so it doesn't take space when collapsed
-                              SizedBox(width: state.isExpanded ? 10 : 0),
-
-                              // 1. Wrap in Expanded to tell the Text to only take available space
-                              // 2. Wrap in Visibility or a simple boolean to remove from layout when collapsed
-                              if (state.isExpanded)
+                              children: [
+                                SDGAIcon(child.icon, size: 20, color: NeuralineColors.foreground),
+                                const SizedBox(width: 10),
                                 Expanded(
-                                  child: AnimatedOpacity(
-                                    duration: const Duration(milliseconds: 200),
-                                    opacity: state.isExpanded ? 1.0 : 0.0,
-                                    curve: Curves.easeInOut,
-                                    child: Padding(
-                                      padding: EdgeInsetsGeometry.fromLTRB(0,0,0,3),
-                                      child: Text(
-                                      child.label,
-                                      style: const TextStyle(
-                                        color: Colors.white70,
-                                        fontSize: 16,
-                                      ),
-                                      maxLines: 1,
-                                      softWrap: false, // Essential: stops text from trying to wrap to a second line
-                                      overflow: TextOverflow.clip, // 'clip' is smoother than 'ellipsis' during width animations
-                                    )),
+                                  child: Text(
+                                    child.label,
+                                    style: const TextStyle(color: Colors.white70, fontSize: 16),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.clip,
                                   ),
                                 ),
-                            ],
-                          )),
+                              ],
+                            ),
+                          ),
                         );
                       }).toList(),
                     ),
@@ -304,6 +304,98 @@ class Sidebar extends StatelessWidget {
           ],
         );
       },
+    );
+  }
+}
+
+
+class NeuralExpansionTile extends StatefulWidget {
+  final SidebarItemData data;
+  final bool isExpanded;
+
+  const NeuralExpansionTile({
+    super.key,
+    required this.data,
+    required this.isExpanded,
+  });
+
+  @override
+  State<NeuralExpansionTile> createState() => _NeuralExpansionTileState();
+}
+
+class _NeuralExpansionTileState extends State<NeuralExpansionTile> {
+  bool _isInternalExpanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    // If the sidebar collapses, we force the dropdown closed visually
+    final bool showDropdown = widget.isExpanded && _isInternalExpanded;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        // The Parent Header
+        HuxButton(
+          variant: .ghost,
+          onPressed: () {
+            if (!widget.isExpanded) {
+              // If sidebar is collapsed, clicking expands the sidebar first
+              context.read<SidebarCubit>().toggleSidebar();
+            }
+            setState(() => _isInternalExpanded = !_isInternalExpanded);
+          },
+          child: Row(
+            children: [
+              SDGAIcon(widget.data.icon, size: 20, color: NeuralineColors.foreground),
+              if (widget.isExpanded) ...[
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    widget.data.label,
+                    style: const TextStyle(color: Colors.white70, fontSize: 16),
+                    overflow: TextOverflow.clip,
+                    maxLines: 1,
+                  ),
+                ),
+                // The Arrow Indicator
+                AnimatedRotation(
+                  turns: _isInternalExpanded ? 0.50 : 0, // 90 degree turn
+                  duration: const Duration(milliseconds: 200),
+                  child: const SDGAIcon(SDGAIconsStroke.arrowDown01, size: 18, color: Colors.white30),
+                ),
+              ],
+            ],
+          ),
+        ),
+
+        // The Sub-Items (The "Push" Logic)
+        AnimatedCrossFade(
+          duration: const Duration(milliseconds: 250),
+          firstChild: const SizedBox(width: double.infinity),
+          secondChild: Padding(
+            padding: const EdgeInsets.only(left: 16.0), // Indent sub-items
+            child: Column(
+              children: (widget.data.subItems ?? []).map((sub) => HuxButton(
+                variant: .ghost,
+                onPressed: sub.onPressed,
+                child: Row(
+                  children: [
+                    SDGAIcon(sub.icon, size: 18, color: Colors.white30),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        sub.label,
+                        style: const TextStyle(color: Colors.white54, fontSize: 14),
+                      ),
+                    ),
+                  ],
+                ),
+              )).toList(),
+            ),
+          ),
+          crossFadeState: showDropdown ? CrossFadeState.showSecond : CrossFadeState.showFirst,
+        ),
+      ],
     );
   }
 }
