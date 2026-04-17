@@ -1,0 +1,3 @@
+[submodule "AppFlowy-Editor-Neuraline"]
+	path = AppFlowy-Editor-Neuraline
+	url = https://github.com/oursentury/AppFlowy-Editor-Neuraline.git
