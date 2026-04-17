@@ -99,6 +99,28 @@ class NoteRepository {
     _noteBox.put(note);          // Save the note
   }
 
+  NeuralineNote createNote({
+    required String title,
+    required String contentJson,
+    NeuralineFolder? folder,
+  }) {
+    final note = NeuralineNote(
+      title: title,
+      contentJson: contentJson,
+      createdAt: DateTime.now(),
+      lastModified: DateTime.now(),
+      isFavorite: false,
+      sentiment: null,
+      vectorEmbedding: null,
+      customMetadataJson: '{}',
+    );
+    if (folder != null) {
+      note.folder.target = folder;
+    }
+    _noteBox.put(note);
+    return note;
+  }
+
   void updateNoteContent(int id, String jsonContent) {
     final note = _noteBox.get(id);
     if (note != null) {

@@ -119,7 +119,9 @@ class _HomePageState extends State<HomePage> {
                                                           ),
                                                       child: TextFormField(
                                                         initialValue:
-                                                            'New Note Title',
+                                                            activeState
+                                                                .activeNoteTitle ??
+                                                            'Untitled',
                                                         style: TextStyle(
                                                           fontWeight:
                                                               FontWeight.w500,
@@ -177,16 +179,40 @@ class _HomePageState extends State<HomePage> {
                                             20,
                                             20,
                                           ),
-                                          child: NeuralineNoteEditor(
-                                            noteId: 0,
-                                            initialContent: "",
-                                            onWordCountChanged: (words, chars) {
-                                              setState(() {
-                                                _wordCount = words;
-                                                _charCount = chars;
-                                              });
-                                            },
-                                          ),
+                                          child:
+                                              activeState.activeNoteId != null
+                                              ? NeuralineNoteEditor(
+                                                  noteId:
+                                                      activeState.activeNoteId!,
+                                                  initialContent:
+                                                      activeState
+                                                          .activeNoteContent ??
+                                                      "",
+                                                  onWordCountChanged:
+                                                      (words, chars) {
+                                                        setState(() {
+                                                          _wordCount = words;
+                                                          _charCount = chars;
+                                                        });
+                                                      },
+                                                )
+                                              : Center(
+                                                  child: TextButton.icon(
+                                                    onPressed: () => context
+                                                        .read<NeuralineCubit>()
+                                                        .createNewNote(),
+                                                    icon: const Icon(
+                                                      Icons.add,
+                                                      color: Colors.white54,
+                                                    ),
+                                                    label: const Text(
+                                                      'Create a note',
+                                                      style: TextStyle(
+                                                        color: Colors.white54,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
                                         ),
                                       ),
                                       const SizedBox(height: 10),
@@ -223,7 +249,7 @@ class _HomePageState extends State<HomePage> {
                                               child: Row(
                                                 children: [
                                                   Text(
-                                                    "Reference Count: 27, Links: 2, Word Count: $_wordCount, Char Count: $_charCount",
+                                                    "Ref: ${activeState.referenceCount ?? 0}, Links: ${activeState.linkCount ?? 0}, Words: $_wordCount, Chars: $_charCount",
                                                     style: TextStyle(
                                                       fontWeight:
                                                           FontWeight.w500,
@@ -292,7 +318,12 @@ class _HomePageState extends State<HomePage> {
                     child: BlocBuilder<NoteListCubit, List<NeuralineNote>>(
                       builder: (context, notes) {
                         // 'notes' is now a reactive List<NeuralineNote> managed by the Cubit
-                        return Sidebar(groups: getSidebarGroups(context: context, notes: notes));
+                        return Sidebar(
+                          groups: getSidebarGroups(
+                            context: context,
+                            notes: notes,
+                          ),
+                        );
                       },
                     ),
                   ),
@@ -306,7 +337,10 @@ class _HomePageState extends State<HomePage> {
   }
 }
 
-List<SidebarGroup> getSidebarGroups({required BuildContext context, required List<NeuralineNote> notes}) {
+List<SidebarGroup> getSidebarGroups({
+  required BuildContext context,
+  required List<NeuralineNote> notes,
+}) {
   return [
     SidebarGroup(
       items: [
@@ -346,7 +380,9 @@ List<SidebarGroup> getSidebarGroups({required BuildContext context, required Lis
           subItems: [
             SidebarItemData(
               label: 'Create New',
-              onPressed: () {},
+              onPressed: () {
+                context.read<NeuralineCubit>().createNewNote();
+              },
               icon: SDGAIconsBulk.addCircle,
               guard: () => true,
             ),
