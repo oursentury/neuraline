@@ -75,7 +75,7 @@ final _entities = <obx_int.ModelEntity>[
   obx_int.ModelEntity(
     id: const obx_int.IdUid(2, 5659482888224561510),
     name: 'NeuralineNote',
-    lastPropertyId: const obx_int.IdUid(12, 589454576428194814),
+    lastPropertyId: const obx_int.IdUid(13, 2228483477958291291),
     flags: 0,
     properties: <obx_int.ModelProperty>[
       obx_int.ModelProperty(
@@ -160,6 +160,13 @@ final _entities = <obx_int.ModelEntity>[
         indexId: const obx_int.IdUid(11, 2406262324531957922),
         relationField: 'folder',
         relationTarget: 'NeuralineFolder',
+      ),
+      obx_int.ModelProperty(
+        id: const obx_int.IdUid(13, 2228483477958291291),
+        name: 'isTrashed',
+        type: 1,
+        flags: 8,
+        indexId: const obx_int.IdUid(12, 4346076292795785889),
       ),
     ],
     relations: <obx_int.ModelRelation>[],
@@ -256,7 +263,7 @@ obx_int.ModelDefinition getObjectBoxModel() {
     generatorVersion: obx_int.GeneratorVersion.v2025_12_16,
     entities: _entities,
     lastEntityId: const obx_int.IdUid(3, 8270312718244965249),
-    lastIndexId: const obx_int.IdUid(11, 2406262324531957922),
+    lastIndexId: const obx_int.IdUid(12, 4346076292795785889),
     lastRelationId: const obx_int.IdUid(0, 0),
     lastSequenceId: const obx_int.IdUid(0, 0),
     retiredEntityUids: const [],
@@ -368,7 +375,7 @@ obx_int.ModelDefinition getObjectBoxModel() {
         final folderPathOffset = object.folderPath == null
             ? null
             : fbb.writeString(object.folderPath!);
-        fbb.startTable(13);
+        fbb.startTable(14);
         fbb.addInt64(0, object.id);
         fbb.addOffset(1, titleOffset);
         fbb.addInt64(2, object.createdAt.millisecondsSinceEpoch);
@@ -381,6 +388,7 @@ obx_int.ModelDefinition getObjectBoxModel() {
         fbb.addOffset(9, customMetadataJsonOffset);
         fbb.addOffset(10, folderPathOffset);
         fbb.addInt64(11, object.folder.targetId);
+        fbb.addBool(12, object.isTrashed);
         fbb.finish(fbb.endTable());
         return object.id;
       },
@@ -417,6 +425,12 @@ obx_int.ModelDefinition getObjectBoxModel() {
         ).vTableGetNullable(buffer, rootOffset, 18);
         final vectorEmbeddingParam = const obx_int.Float32ListReader()
             .vTableGetNullable(buffer, rootOffset, 20);
+        final isTrashedParam = const fb.BoolReader().vTableGet(
+          buffer,
+          rootOffset,
+          28,
+          false,
+        );
         final object =
             NeuralineNote(
                 title: titleParam,
@@ -428,6 +442,7 @@ obx_int.ModelDefinition getObjectBoxModel() {
                 isFavorite: isFavoriteParam,
                 sentiment: sentimentParam,
                 vectorEmbedding: vectorEmbeddingParam,
+                isTrashed: isTrashedParam,
               )
               ..id = const fb.Int64Reader().vTableGet(buffer, rootOffset, 4, 0)
               ..folderPath = const fb.StringReader(
@@ -610,6 +625,11 @@ class NeuralineNote_ {
   /// See [NeuralineNote.folder].
   static final folder = obx.QueryRelationToOne<NeuralineNote, NeuralineFolder>(
     _entities[1].properties[11],
+  );
+
+  /// See [NeuralineNote.isTrashed].
+  static final isTrashed = obx.QueryBooleanProperty<NeuralineNote>(
+    _entities[1].properties[12],
   );
 
   /// see [NeuralineNote.referencesOut]

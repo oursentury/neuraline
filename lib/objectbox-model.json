@@ -50,7 +50,7 @@
     },
     {
       "id": "2:5659482888224561510",
-      "lastPropertyId": "12:589454576428194814",
+      "lastPropertyId": "13:2228483477958291291",
       "name": "NeuralineNote",
       "properties": [
         {
@@ -130,6 +130,13 @@
           "type": 11,
           "flags": 520,
           "relationTarget": "NeuralineFolder"
+        },
+        {
+          "id": "13:2228483477958291291",
+          "name": "isTrashed",
+          "indexId": "12:4346076292795785889",
+          "type": 1,
+          "flags": 8
         }
       ],
       "relations": []
@@ -162,7 +169,7 @@
     }
   ],
   "lastEntityId": "3:8270312718244965249",
-  "lastIndexId": "11:2406262324531957922",
+  "lastIndexId": "12:4346076292795785889",
   "lastRelationId": "0:0",
   "lastSequenceId": "0:0",
   "modelVersion": 5,

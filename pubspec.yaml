@@ -51,6 +51,9 @@ dependencies:
     path: ./packages/AppFlowy-Editor
   objectbox: ^5.3.1
   vector_math: ^2.2.0
+  mediapipe_genai: ^0.0.1
+  flutter_gemma: ^0.12.6
+  http: ^1.6.0
 
 dev_dependencies:
   build_runner: ^2.13.1

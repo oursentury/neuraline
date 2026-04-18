@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:hux/hux.dart';
 import 'package:neuraline/core/features/editor.dart';
+import 'package:neuraline/core/features/llm_chat.dart';
 import 'package:neuraline/core/models/note.dart';
+import 'package:neuraline/core/models/objectbox/repositories/note_repository.dart';
 import 'package:neuraline/logic/neuraline.dart';
 import 'package:neuraline/logic/notelist.dart';
 import 'package:neuraline/theming/colors.dart';
@@ -24,6 +26,28 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   int _wordCount = 0;
   int _charCount = 0;
+  int? _footerNoteId;
+  final TextEditingController _titleController = TextEditingController();
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    super.dispose();
+  }
+
+  void _updateTitleController(String? newTitle) {
+    if (_titleController.text != newTitle && newTitle != null) {
+      _titleController.text = newTitle;
+    }
+  }
+
+  void _syncFooterNote(int? noteId) {
+    if (_footerNoteId != noteId) {
+      _footerNoteId = noteId;
+      _wordCount = 0;
+      _charCount = 0;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -37,6 +61,13 @@ class _HomePageState extends State<HomePage> {
 
           final activeState = state is NeuralineActive ? state : null;
           if (activeState == null) return const SizedBox.shrink();
+          final initialNodes = context.read<NoteRepository>().getUniverseData();
+          _syncFooterNote(activeState.activeNoteId);
+
+          // Update title controller when note changes
+          if (activeState.activeNoteTitle != null) {
+            _updateTitleController(activeState.activeNoteTitle);
+          }
 
           return LayoutBuilder(
             builder: (context, constraints) {
@@ -54,7 +85,7 @@ class _HomePageState extends State<HomePage> {
                         AnimatedContainer(
                           duration: const Duration(milliseconds: 300),
                           curve: Curves.easeInOut,
-                          width: activeState.showEditor
+                          width: (activeState.showEditor || activeState.showChat)
                               ? context.read<WindowStateCubit>().state
                                         is WindowMaximized
                                     ? 1000
@@ -108,7 +139,7 @@ class _HomePageState extends State<HomePage> {
                                                     ),
                                                   ),
                                                   SizedBox(
-                                                    width: 500,
+                                                    width: 480,
                                                     child: Padding(
                                                       padding:
                                                           EdgeInsetsGeometry.fromLTRB(
@@ -118,10 +149,17 @@ class _HomePageState extends State<HomePage> {
                                                             13,
                                                           ),
                                                       child: TextFormField(
-                                                        initialValue:
-                                                            activeState
-                                                                .activeNoteTitle ??
-                                                            'Untitled',
+                                                        controller:
+                                                            _titleController,
+                                                        onChanged: (value) {
+                                                          context
+                                                              .read<
+                                                                NeuralineCubit
+                                                              >()
+                                                              .saveNote(
+                                                                title: value,
+                                                              );
+                                                        },
                                                         style: TextStyle(
                                                           fontWeight:
                                                               FontWeight.w500,
@@ -157,6 +195,20 @@ class _HomePageState extends State<HomePage> {
                                               variant: .ghost,
                                               onPressed: () => context
                                                   .read<NeuralineCubit>()
+                                                  .saveNote(),
+                                              child: Container(
+                                                decoration: BoxDecoration(
+                                                  shape: BoxShape.circle,
+                                                  color: Colors.greenAccent,
+                                                ),
+                                                height: 10,
+                                                width: 10,
+                                              ),
+                                            ),
+                                            HuxButton(
+                                              variant: .ghost,
+                                              onPressed: () => context
+                                                  .read<NeuralineCubit>()
                                                   .closeEditor(),
                                               child: Container(
                                                 decoration: BoxDecoration(
@@ -179,40 +231,34 @@ class _HomePageState extends State<HomePage> {
                                             20,
                                             20,
                                           ),
-                                          child:
-                                              activeState.activeNoteId != null
-                                              ? NeuralineNoteEditor(
-                                                  noteId:
-                                                      activeState.activeNoteId!,
-                                                  initialContent:
-                                                      activeState
-                                                          .activeNoteContent ??
-                                                      "",
-                                                  onWordCountChanged:
-                                                      (words, chars) {
-                                                        setState(() {
-                                                          _wordCount = words;
-                                                          _charCount = chars;
-                                                        });
-                                                      },
-                                                )
-                                              : Center(
-                                                  child: TextButton.icon(
-                                                    onPressed: () => context
-                                                        .read<NeuralineCubit>()
-                                                        .createNewNote(),
-                                                    icon: const Icon(
-                                                      Icons.add,
-                                                      color: Colors.white54,
-                                                    ),
-                                                    label: const Text(
-                                                      'Create a note',
-                                                      style: TextStyle(
-                                                        color: Colors.white54,
+                                          child: Builder(
+                                                  builder: (context) {
+                                                    debugPrint(
+                                                      'HomePage: rendering NeuralineNoteEditor with noteId=${activeState.activeNoteId}, content length=${activeState.activeNoteContent?.length ?? 0}',
+                                                    );
+                                                    return NeuralineNoteEditor(
+                                                      key: ValueKey(
+                                                        activeState
+                                                            .activeNoteId,
                                                       ),
-                                                    ),
-                                                  ),
-                                                ),
+                                                      noteId: activeState
+                                                          .activeNoteId!,
+                                                      initialContent:
+                                                          activeState
+                                                              .activeNoteContent ??
+                                                          "",
+                                                      onWordCountChanged:
+                                                          (words, chars) {
+                                                            setState(() {
+                                                              _wordCount =
+                                                                  words;
+                                                              _charCount =
+                                                                  chars;
+                                                            });
+                                                          },
+                                                    );
+                                                  },
+                                                )
                                         ),
                                       ),
                                       const SizedBox(height: 10),
@@ -266,6 +312,31 @@ class _HomePageState extends State<HomePage> {
                                     ],
                                   ),
                                 )
+                              : activeState.showChat
+                                  ? NeuralineChatPage(
+                                      messages: activeState.chatMessages,
+                                      workflowOverride:
+                                          activeState.workflowOverride,
+                                      showWorkflowOverride:
+                                          activeState.showWorkflowOverride,
+                                      coreBehavior: activeState.coreBehavior,
+                                      onClose: () => context
+                                          .read<NeuralineCubit>()
+                                          .closeChat(),
+                                      onSend: (value) => context
+                                          .read<NeuralineCubit>()
+                                          .sendChatMessage(value),
+                                      onWorkflowOverrideChanged: (value) =>
+                                          context
+                                              .read<NeuralineCubit>()
+                                              .updateWorkflowOverride(value),
+                                      onWorkflowOverrideVisibilityChanged:
+                                          (visible) => context
+                                              .read<NeuralineCubit>()
+                                              .setWorkflowOverrideVisible(
+                                                visible,
+                                              ),
+                                    )
                               : const SizedBox.shrink(),
                         ),
 
@@ -295,6 +366,7 @@ class _HomePageState extends State<HomePage> {
                                   },
                                   child: NeuralineWebView(
                                     key: sphereKey,
+                                    initialNodes: initialNodes,
                                     onNodeClick: (id) {
                                       context.read<NeuralineCubit>().selectNode(
                                         id,
@@ -351,7 +423,9 @@ List<SidebarGroup> getSidebarGroups({
           subItems: [
             SidebarItemData(
               label: 'Whisper to Core',
-              onPressed: () {},
+              onPressed: () {
+                context.read<NeuralineCubit>().openChat();
+              },
               icon: SDGAIconsBulk.aiInnovation01,
               guard: () => true,
             ),
@@ -359,6 +433,16 @@ List<SidebarGroup> getSidebarGroups({
               label: 'Advanced Search',
               onPressed: () {},
               icon: SDGAIconsBulk.aiSearch,
+              guard: () => true,
+            ),
+            SidebarItemData(
+              label: 'Workflow Override',
+              onPressed: () {
+                context
+                    .read<NeuralineCubit>()
+                    .openChat(openWorkflowOverride: true);
+              },
+              icon: SDGAIconsTwotone.workflowSquare01,
               guard: () => true,
             ),
           ],
@@ -390,7 +474,23 @@ List<SidebarGroup> getSidebarGroups({
               label: 'Trashed Ideas',
               onPressed: () {},
               isDropdown: true,
-              subItems: [],
+              subItems: notes
+                  .where((note) => note.isTrashed == true)
+                  .map(
+                    (note) => SidebarItemData(
+                      label: note.title,
+                      onPressed: () =>
+                          context.read<NeuralineCubit>().selectNode(note.id),
+                      subItemsHaveContextMenu: true,
+                      contextMenuItems: _buildTrashedNoteContextMenu(
+                        context,
+                        note,
+                      ),
+                      icon: SDGAIconsStroke.cancel01,
+                      guard: () => true,
+                    ),
+                  )
+                  .toList(),
               icon: SDGAIconsBulk.delete03,
               guard: () => true,
             ),
@@ -399,6 +499,7 @@ List<SidebarGroup> getSidebarGroups({
               onPressed: () {},
               isDropdown: true,
               subItems: notes
+                  .where((note) => note.isTrashed == false)
                   .map(
                     (note) => SidebarItemData(
                       // Simple map now!
@@ -407,7 +508,9 @@ List<SidebarGroup> getSidebarGroups({
                         // Navigate to this note
                         context.read<NeuralineCubit>().selectNode(note.id);
                       },
-                      icon: SDGAIconsBulk.note,
+                      subItemsHaveContextMenu: true,
+                      contextMenuItems: _buildNoteContextMenu(context, note),
+                      icon: SDGAIconsBulk.note01,
                       guard: () => true,
                     ),
                   )
@@ -432,6 +535,61 @@ List<SidebarGroup> getSidebarGroups({
           subItems: [],
         ),
       ],
+    ),
+  ];
+}
+
+
+
+List<Widget> _buildNoteContextMenu(BuildContext context, NeuralineNote note) {
+  return [
+    HuxContextMenuItem(
+      icon: SDGAIconsStroke.eye,
+      text: 'View/Edit Note',
+      onTap: () => context.read<NeuralineCubit>().selectNode(note.id),
+    ),
+    HuxContextMenuItem(
+      icon: SDGAIconsStroke.link02,
+      text: 'Link to...',
+      onTap: () => print("Link logic for ${note.id}"),
+    ),
+    const HuxContextMenuDivider(),
+    HuxContextMenuItem(
+      onTap: () => context.read<NeuralineCubit>().trashNote(note.id),
+      icon: SDGAIconsStroke.delete03,
+      isDestructive: true,
+      text: 'Move to Trash',
+    ),
+    HuxContextMenuItem(
+      onTap: () => context.read<NeuralineCubit>().deleteNote(note.id),
+      icon: SDGAIconsStroke.cancel01,
+      isDestructive: true,
+      text: 'Delete Permanently',
+    ),
+  ];
+}
+
+List<Widget> _buildTrashedNoteContextMenu(
+  BuildContext context,
+  NeuralineNote note,
+) {
+  return [
+    HuxContextMenuItem(
+      icon: SDGAIconsStroke.eye,
+      text: 'View Trashed Note',
+      onTap: () => context.read<NeuralineCubit>().selectNode(note.id),
+    ),
+    HuxContextMenuItem(
+      icon: SDGAIconsStroke.link02,
+      text: 'Restore from Trash',
+      onTap: () => context.read<NeuralineCubit>().restoreNote(note.id),
+    ),
+    const HuxContextMenuDivider(),
+    HuxContextMenuItem(
+      onTap: () => context.read<NeuralineCubit>().deleteNote(note.id),
+      icon: SDGAIconsStroke.delete03,
+      isDestructive: true,
+      text: 'Delete Permanently',
     ),
   ];
 }

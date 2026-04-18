@@ -8,6 +8,8 @@ import 'package:sdga_icons/sdga_icons.dart';
 class SidebarItemData {
   final String label;
   final bool? isDropdown;
+  final bool? subItemsHaveContextMenu;
+  final List<Widget>? contextMenuItems;
   final List<SidebarItemData>? subItems;
   final VoidCallback onPressed;
   final IconData icon;
@@ -16,6 +18,8 @@ class SidebarItemData {
   SidebarItemData({
     required this.label,
     this.isDropdown = false,
+    this.subItemsHaveContextMenu = false,
+    this.contextMenuItems,
     this.subItems,
     required this.onPressed,
     required this.icon,
@@ -252,29 +256,29 @@ class Sidebar extends StatelessWidget {
                     child: ListView(
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                       children: activeParent.subItems.map((child) {
-
                         // CASE 1: It's a dropdown/accordion
                         if (child.isDropdown == true) {
                           return NeuralExpansionTile(
-                              data: child,
-                              isExpanded: state.isExpanded,
-                            );
+                            data: child,
+                            isExpanded: state.isExpanded,
+                          );
                         }
 
                         // CASE 2: It's a regular button (Your existing logic)
                         if (!state.isExpanded) {
-                        return Container(
-                          alignment: Alignment.centerLeft,
-                          child: HuxButton(
-                            variant: .ghost,
-                            onPressed: () => context.read<SidebarCubit>().toggleSidebar(),
-                            child: SDGAIcon(
-                              child.icon,
-                              size: 20,
-                              color: NeuralineColors.foreground,
+                          return Container(
+                            alignment: Alignment.centerLeft,
+                            child: HuxButton(
+                              variant: .ghost,
+                              onPressed: () =>
+                                  context.read<SidebarCubit>().toggleSidebar(),
+                              child: SDGAIcon(
+                                child.icon,
+                                size: 20,
+                                color: NeuralineColors.foreground,
+                              ),
                             ),
-                          ),
-                        );
+                          );
                         }
 
                         return Padding(
@@ -284,12 +288,19 @@ class Sidebar extends StatelessWidget {
                             onPressed: child.onPressed,
                             child: Row(
                               children: [
-                                SDGAIcon(child.icon, size: 20, color: NeuralineColors.foreground),
+                                SDGAIcon(
+                                  child.icon,
+                                  size: 20,
+                                  color: NeuralineColors.foreground,
+                                ),
                                 const SizedBox(width: 10),
                                 Expanded(
                                   child: Text(
                                     child.label,
-                                    style: const TextStyle(color: Colors.white70, fontSize: 16),
+                                    style: const TextStyle(
+                                      color: Colors.white70,
+                                      fontSize: 16,
+                                    ),
                                     maxLines: 1,
                                     overflow: TextOverflow.clip,
                                   ),
@@ -311,7 +322,6 @@ class Sidebar extends StatelessWidget {
   }
 }
 
-
 class NeuralExpansionTile extends StatefulWidget {
   final SidebarItemData data;
   final bool isExpanded;
@@ -331,74 +341,93 @@ class _NeuralExpansionTileState extends State<NeuralExpansionTile> {
 
   @override
   Widget build(BuildContext context) {
-    // If the sidebar collapses, we force the dropdown closed visually
-    final bool showDropdown = widget.isExpanded && _isInternalExpanded;
+    final bool isActuallyExpanded = widget.isExpanded && _isInternalExpanded;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        // The Parent Header
-        HuxButton(
-          variant: .ghost,
-          onPressed: () {
-            if (!widget.isExpanded) {
-              // If sidebar is collapsed, clicking expands the sidebar first
-              context.read<SidebarCubit>().toggleSidebar();
-            }
-            setState(() => _isInternalExpanded = !_isInternalExpanded);
-          },
-          child: Row(
-            children: [
-              SDGAIcon(widget.data.icon, size: 20, color: NeuralineColors.foreground),
-              if (widget.isExpanded) ...[
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    widget.data.label,
-                    style: const TextStyle(color: Colors.white70, fontSize: 16),
-                    overflow: TextOverflow.clip,
-                    maxLines: 1,
-                  ),
-                ),
-                // The Arrow Indicator
-                AnimatedRotation(
-                  turns: _isInternalExpanded ? 0.50 : 0, // 90 degree turn
-                  duration: const Duration(milliseconds: 200),
-                  child: const SDGAIcon(SDGAIconsStroke.arrowDown01, size: 18, color: Colors.white30),
-                ),
-              ],
-            ],
-          ),
-        ),
+        // PARENT ITEM
+        _buildParentHeader(context),
 
-        // The Sub-Items (The "Push" Logic)
+        // SUB-ITEMS DRAWER
         AnimatedCrossFade(
           duration: const Duration(milliseconds: 250),
           firstChild: const SizedBox(width: double.infinity),
           secondChild: Padding(
-            padding: const EdgeInsets.only(left: 16.0), // Indent sub-items
+            padding: const EdgeInsets.only(left: 12.0),
             child: Column(
-              children: (widget.data.subItems ?? []).map((sub) => HuxButton(
-                variant: .ghost,
-                onPressed: sub.onPressed,
-                child: Row(
-                  children: [
-                    SDGAIcon(sub.icon, size: 18, color: Colors.white30),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        sub.label,
-                        style: const TextStyle(color: Colors.white54, fontSize: 14),
-                      ),
-                    ),
-                  ],
-                ),
-              )).toList(),
+              children: (widget.data.subItems ?? []).map((item) => _buildSubItem(item)).toList(),
             ),
           ),
-          crossFadeState: showDropdown ? CrossFadeState.showSecond : CrossFadeState.showFirst,
+          crossFadeState: isActuallyExpanded
+              ? CrossFadeState.showSecond
+              : CrossFadeState.showFirst,
         ),
       ],
     );
+  }
+
+  Widget _buildParentHeader(BuildContext context) {
+    return HuxButton(
+      variant: .ghost,
+      onPressed: () {
+        if (!widget.isExpanded) {
+          context.read<SidebarCubit>().toggleSidebar();
+        }
+        setState(() => _isInternalExpanded = !_isInternalExpanded);
+      },
+      child: Row(
+        children: [
+          SDGAIcon(widget.data.icon, size: 20, color: NeuralineColors.foreground),
+          if (widget.isExpanded) ...[
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                widget.data.label,
+                style: const TextStyle(color: Colors.white70, fontSize: 15),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            AnimatedRotation(
+              turns: _isInternalExpanded ? 0.5 : 0,
+              duration: const Duration(milliseconds: 200),
+              child: const SDGAIcon(SDGAIconsStroke.arrowDown01, size: 16, color: Colors.white30),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSubItem(SidebarItemData sub) {
+    Widget item = HuxButton(
+      variant: .ghost,
+      onPressed: sub.onPressed,
+      child: Row(
+        children: [
+          SDGAIcon(sub.icon, size: 16, color: Colors.white30),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              sub.label,
+              style: const TextStyle(color: Colors.white54, fontSize: 13),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
+    );
+
+    // Check the 'sub' data itself for menu items
+    if (sub.subItemsHaveContextMenu == true && sub.contextMenuItems != null) {
+      return HuxContextMenu(
+        menuItems: sub.contextMenuItems!,
+        child: item,
+      );
+    }
+
+    return item;
   }
 }

@@ -19,11 +19,13 @@
 
             :root {
                 --core-idle: #5b8eff;
-                --core-active: #add8ff;
-                --core-traverse: #ffaa33;
-                --accent: #ffd700;
-                --surface: rgba(0, 0, 0, 0.72);
-                --border: rgba(255, 215, 0, 0.18);
+                --core-active: #ff6b35;
+                --core-traverse: #a259ff;
+                --core-sync: #43d3c5;
+                --core-storm: #ff5d73;
+                --accent: #5b8eff;
+                --surface: rgba(8, 12, 28, 0.72);
+                --border: rgba(91, 142, 255, 0.18);
                 --text: #c8d8ff;
                 --text-dim: rgba(200, 216, 255, 0.4);
                 --font-display: "Syne", sans-serif;
@@ -63,7 +65,6 @@
                 gap: 2px;
                 pointer-events: none;
             }
-
             #wordmark h1 {
                 font-size: 22px;
                 font-weight: 700;
@@ -77,7 +78,6 @@
                 -webkit-background-clip: text;
                 -webkit-text-fill-color: transparent;
             }
-
             #wordmark span {
                 font-family: var(--font-mono);
                 font-size: 10px;
@@ -105,7 +105,6 @@
                 text-transform: uppercase;
                 transition: border-color 0.4s;
             }
-
             #llm-dot {
                 width: 7px;
                 height: 7px;
@@ -117,30 +116,41 @@
                     box-shadow 0.4s;
                 animation: pulse-dot 2s ease-in-out infinite;
             }
-
             @keyframes pulse-dot {
                 0%,
                 100% {
                     opacity: 1;
                     transform: scale(1);
                 }
-
                 50% {
                     opacity: 0.5;
                     transform: scale(0.7);
                 }
             }
-
             #llm-badge.active #llm-dot {
                 background: var(--core-active);
                 box-shadow: 0 0 8px 2px var(--core-active);
                 animation: pulse-dot 0.4s ease-in-out infinite;
             }
-
             #llm-badge.traverse #llm-dot {
                 background: var(--core-traverse);
                 box-shadow: 0 0 8px 2px var(--core-traverse);
                 animation: pulse-dot 0.8s ease-in-out infinite;
+            }
+            #llm-badge.fire #llm-dot {
+                background: var(--core-active);
+                box-shadow: 0 0 10px 3px var(--core-active);
+                animation: pulse-dot 0.32s ease-in-out infinite;
+            }
+            #llm-badge.sync #llm-dot {
+                background: var(--core-sync);
+                box-shadow: 0 0 10px 3px var(--core-sync);
+                animation: pulse-dot 0.55s ease-in-out infinite;
+            }
+            #llm-badge.storm #llm-dot {
+                background: var(--core-storm);
+                box-shadow: 0 0 12px 4px var(--core-storm);
+                animation: pulse-dot 0.18s ease-in-out infinite;
             }
 
             /* node tooltip */
@@ -162,11 +172,9 @@
                 pointer-events: none;
                 text-align: center;
             }
-
             #tooltip.visible {
                 opacity: 1;
             }
-
             #tooltip small {
                 display: block;
                 font-family: var(--font-mono);
@@ -192,14 +200,21 @@
             }
         </script>
     </head>
-
     <body>
         <div id="hud">
             <div id="llm-badge">
                 <div id="llm-dot"></div>
                 <span id="llm-label">Idle</span>
             </div>
+
+            <div id="tooltip">
+                <div id="tooltip-title">Node Title</div>
+                <small id="tooltip-meta">0 connections</small>
+            </div>
         </div>
+        <script id="initial-nodes-data" type="application/json">
+            __INITIAL_NODES__
+        </script>
 
         <script type="module">
             import * as THREE from "three";
@@ -228,14 +243,17 @@
                 // Isolated node: gentle inward gravity so it slowly drifts back
                 returnGravity: 1.8,
                 returnDamping: 0.97,
-                pulseSpeed: { idle: 1.2, active: 4.5, traversing: 2.2 },
+                pulseSpeed: {
+                    idle: 1.2,
+                    active: 4.5,
+                    traversing: 2.2,
+                    neural_drift: 1.2,
+                    neural_fire: 5.0,
+                    neural_sync: 3.2,
+                    neural_storm: 8.0,
+                },
                 bloomStrength: { normal: 0.9, dim: 0.3 },
                 nebulaCount: 6,
-                nodeIdleEmissive: 0.22,
-                nodeHoverEmissive: 2.8,
-                nodeSelectedEmissive: 2.2,
-                heatRampRate: 3.5, // heat units/sec gained while node.traversed is true
-                heatDecayRate: 0.65, // heat units/sec lost when cooling (slow cool = good vibe)
             };
 
             // ═══════════════════════════════════════════════════════════
@@ -264,9 +282,9 @@
             const renderPass = new RenderPass(scene, camera);
             const bloomPass = new UnrealBloomPass(
                 new THREE.Vector2(innerWidth, innerHeight),
-                0.9,
-                0.5,
-                0.18,
+                0.7,
+                0.4,
+                0.08,
             );
             composer.addPass(renderPass);
             composer.addPass(bloomPass);
@@ -306,15 +324,15 @@
             (function buildStarLayers() {
                 // Shared crisp-disc fragment shader — no vertexColors, reads vColor/vBrightness
                 const fragShader = `
-              varying vec3  vColor;
-              varying float vBrightness;
-              void main() {
-                float d    = length(gl_PointCoord - vec2(0.5)) * 2.0;
-                float core = 1.0 - smoothstep(0.0, 0.35, d);
-                float halo = (1.0 - smoothstep(0.35, 1.0, d)) * 0.28;
-                gl_FragColor = vec4(vColor, (core + halo) * vBrightness);
-              }
-            `;
+    varying vec3  vColor;
+    varying float vBrightness;
+    void main() {
+      float d    = length(gl_PointCoord - vec2(0.5)) * 2.0;
+      float core = 1.0 - smoothstep(0.0, 0.35, d);
+      float halo = (1.0 - smoothstep(0.35, 1.0, d)) * 0.28;
+      gl_FragColor = vec4(vColor, (core + halo) * vBrightness);
+    }
+  `;
 
                 // Milky Way band helper — bandAxis is the galactic plane NORMAL.
                 // dot(dir, bandAxis) ≈ 0 means dir is IN the plane → high density.
@@ -366,7 +384,7 @@
                 // ── LAYER 1: 6000 distant stars, world space r=600–900 ──────────────
                 // ~40% concentrated in Milky Way band. Fixed-ish size via large constant.
                 (function layer1() {
-                    const N = 500;
+                    const N = 6000;
                     const pos = new Float32Array(N * 3);
                     const col = new Float32Array(N * 3);
                     const sz = new Float32Array(N);
@@ -383,8 +401,8 @@
                         col[i * 3 + 1] = c.g;
                         col[i * 3 + 2] = c.b;
                         const t = Math.pow(Math.random(), 3.5); // power-law: mostly tiny
-                        sz[i] = 0.2 + t * 0.5;
-                        br[i] = 0.35 + t * 0.65;
+                        sz[i] = 0.6 + t * 2.0;
+                        br[i] = 0.12 + t * 0.28;
                     }
 
                     const geo = new THREE.BufferGeometry();
@@ -406,24 +424,24 @@
                         uniforms: { time: { value: 0 } },
                         // NOTE: vertexColors OMITTED — it would inject a duplicate attribute declaration
                         vertexShader: `
-                  attribute float aSize;
-                  attribute vec3  aColor;
-                  attribute float aBrightness;
-                  varying vec3  vColor;
-                  varying float vBrightness;
-                  uniform float time;
-                  void main() {
-                    vColor = aColor;
-                    float freq    = 1.2 + mod(position.x * 0.031 + position.z * 0.017, 2.2);
-                    float phase   = position.y * 0.023 + position.x * 0.011;
-                    float twinkle = 0.75 + 0.25 * sin(time * freq + phase);
-                    vBrightness   = aBrightness * twinkle;
-                    vec4 mv       = modelViewMatrix * vec4(position, 1.0);
-                    // Large constant keeps distant stars a visible 1-4 px
-                    gl_PointSize  = aSize * (3500.0 / -mv.z);
-                    gl_Position   = projectionMatrix * mv;
-                  }
-                `,
+        attribute float aSize;
+        attribute vec3  aColor;
+        attribute float aBrightness;
+        varying vec3  vColor;
+        varying float vBrightness;
+        uniform float time;
+        void main() {
+          vColor = aColor;
+          float freq    = 1.2 + mod(position.x * 0.031 + position.z * 0.017, 2.2);
+          float phase   = position.y * 0.023 + position.x * 0.011;
+          float twinkle = 0.75 + 0.25 * sin(time * freq + phase);
+          vBrightness   = aBrightness * twinkle;
+          vec4 mv       = modelViewMatrix * vec4(position, 1.0);
+          // Large constant keeps distant stars a visible 1-4 px
+          gl_PointSize  = aSize * (1200.0 / -mv.z);
+          gl_Position   = projectionMatrix * mv;
+        }
+      `,
                         fragmentShader: fragShader,
                         transparent: true,
                         depthWrite: false,
@@ -437,7 +455,7 @@
                 // ── LAYER 2: 600 mid-field stars, r=120–280 ─────────────────────────
                 // Parallax naturally as camera orbits. Perspective constant 1800 (was 120).
                 (function layer2() {
-                    const N = 100;
+                    const N = 600;
                     const pos = new Float32Array(N * 3);
                     const col = new Float32Array(N * 3);
                     const sz = new Float32Array(N);
@@ -458,8 +476,8 @@
                         col[i * 3 + 1] = c.g;
                         col[i * 3 + 2] = c.b;
                         const t = Math.pow(Math.random(), 2.8);
-                        sz[i] = 0.2 + t * 0.3;
-                        br[i] = 0.3 + t * 0.6;
+                        sz[i] = 0.6 + t * 1.6;
+                        br[i] = 0.1 + t * 0.2;
                     }
 
                     const geo = new THREE.BufferGeometry();
@@ -480,23 +498,23 @@
                     const mat = new THREE.ShaderMaterial({
                         uniforms: { time: { value: 0 } },
                         vertexShader: `
-                  attribute float aSize;
-                  attribute vec3  aColor;
-                  attribute float aBrightness;
-                  varying vec3  vColor;
-                  varying float vBrightness;
-                  uniform float time;
-                  void main() {
-                    vColor = aColor;
-                    float freq    = 0.8 + mod(position.x * 0.041 + position.z * 0.029, 1.8);
-                    float phase   = position.z * 0.019 + position.y * 0.013;
-                    float twinkle = 0.8 + 0.2 * sin(time * freq + phase);
-                    vBrightness   = aBrightness * twinkle;
-                    vec4 mv       = modelViewMatrix * vec4(position, 1.0);
-                    gl_PointSize  = aSize * (1800.0 / -mv.z); // was 120 — sub-pixel bug fixed
-                    gl_Position   = projectionMatrix * mv;
-                  }
-                `,
+        attribute float aSize;
+        attribute vec3  aColor;
+        attribute float aBrightness;
+        varying vec3  vColor;
+        varying float vBrightness;
+        uniform float time;
+        void main() {
+          vColor = aColor;
+          float freq    = 0.8 + mod(position.x * 0.041 + position.z * 0.029, 1.8);
+          float phase   = position.z * 0.019 + position.y * 0.013;
+          float twinkle = 0.8 + 0.2 * sin(time * freq + phase);
+          vBrightness   = aBrightness * twinkle;
+          vec4 mv       = modelViewMatrix * vec4(position, 1.0);
+          gl_PointSize  = aSize * (700.0 / -mv.z);
+          gl_Position   = projectionMatrix * mv;
+        }
+      `,
                         fragmentShader: fragShader,
                         transparent: true,
                         depthWrite: false,
@@ -507,9 +525,9 @@
                     STAR_MAT_REFS.push(mat);
                 })();
 
-                // ── LAYER 3: hero "named" stars ───────
+                // ── LAYER 3: 28 hero "named" stars — Sirius, Vega, Betelgeuse ───────
                 (function layer3() {
-                    const N = 5;
+                    const N = 28;
                     const pos = new Float32Array(N * 3);
                     const col = new Float32Array(N * 3);
                     const sz = new Float32Array(N);
@@ -533,8 +551,8 @@
                         col[i * 3] = c.r;
                         col[i * 3 + 1] = c.g;
                         col[i * 3 + 2] = c.b;
-                        sz[i] = 0.5 + Math.random() * 1.0;
-                        br[i] = 0.75 + Math.random() * 0.25;
+                        sz[i] = 1.8 + Math.random() * 2.5;
+                        br[i] = 0.25 + Math.random() * 0.25;
                     }
 
                     const geo = new THREE.BufferGeometry();
@@ -555,35 +573,35 @@
                     const mat = new THREE.ShaderMaterial({
                         uniforms: { time: { value: 0 } },
                         vertexShader: `
-                  attribute float aSize;
-                  attribute vec3  aColor;
-                  attribute float aBrightness;
-                  varying vec3  vColor;
-                  varying float vBrightness;
-                  uniform float time;
-                  void main() {
-                    vColor = aColor;
-                    float freq    = 0.4 + mod(position.x * 0.007, 0.6);
-                    float twinkle = 0.88 + 0.12 * sin(time * freq + position.y * 0.031);
-                    vBrightness   = aBrightness * twinkle;
-                    vec4 mv       = modelViewMatrix * vec4(position, 1.0);
-                    gl_PointSize  = aSize * (2200.0 / -mv.z);
-                    gl_Position   = projectionMatrix * mv;
-                  }
-                `,
+        attribute float aSize;
+        attribute vec3  aColor;
+        attribute float aBrightness;
+        varying vec3  vColor;
+        varying float vBrightness;
+        uniform float time;
+        void main() {
+          vColor = aColor;
+          float freq    = 0.4 + mod(position.x * 0.007, 0.6);
+          float twinkle = 0.88 + 0.12 * sin(time * freq + position.y * 0.031);
+          vBrightness   = aBrightness * twinkle;
+          vec4 mv       = modelViewMatrix * vec4(position, 1.0);
+          gl_PointSize  = aSize * (800.0 / -mv.z);
+          gl_Position   = projectionMatrix * mv;
+        }
+      `,
                         // Hero fragment: wider halo = atmospheric diffraction spike feel
                         fragmentShader: `
-                  varying vec3  vColor;
-                  varying float vBrightness;
-                  void main() {
-                    float d    = length(gl_PointCoord - vec2(0.5)) * 2.0;
-                    float core = 1.0 - smoothstep(0.0, 0.18, d);
-                    float mid  = (1.0 - smoothstep(0.18, 0.55, d)) * 0.45;
-                    float halo = (1.0 - smoothstep(0.55, 1.0,  d)) * 0.1;
-                    vec3 color = mix(vColor, vec3(1.0), core * 0.35);
-                    gl_FragColor = vec4(color, (core + mid + halo) * vBrightness);
-                  }
-                `,
+        varying vec3  vColor;
+        varying float vBrightness;
+        void main() {
+          float d    = length(gl_PointCoord - vec2(0.5)) * 2.0;
+          float core = 1.0 - smoothstep(0.0, 0.18, d);
+          float mid  = (1.0 - smoothstep(0.18, 0.55, d)) * 0.45;
+          float halo = (1.0 - smoothstep(0.55, 1.0,  d)) * 0.1;
+          vec3 color = mix(vColor, vec3(1.0), core * 0.35);
+          gl_FragColor = vec4(color, (core + mid + halo) * vBrightness);
+        }
+      `,
                         transparent: true,
                         depthWrite: false,
                         blending: THREE.AdditiveBlending,
@@ -701,22 +719,22 @@
                     opacity: { value: 1 },
                 },
                 vertexShader: `
-              varying vec3 vNormal;
-              void main() {
-                vNormal = normalize(normalMatrix * normal);
-                gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-              }
-            `,
+    varying vec3 vNormal;
+    void main() {
+      vNormal = normalize(normalMatrix * normal);
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
                 fragmentShader: `
-              uniform vec3 coreColor;
-              uniform float opacity;
-              varying vec3 vNormal;
-              void main() {
-                float rim = 1.0 - abs(dot(vNormal, vec3(0,0,1)));
-                float a   = pow(rim, 2.5) * 0.8 * opacity;
-                gl_FragColor = vec4(coreColor, a);
-              }
-            `,
+    uniform vec3 coreColor;
+    uniform float opacity;
+    varying vec3 vNormal;
+    void main() {
+      float rim = 1.0 - abs(dot(vNormal, vec3(0,0,1)));
+      float a   = pow(rim, 2.5) * 0.8 * opacity;
+      gl_FragColor = vec4(coreColor, a);
+    }
+  `,
                 transparent: true,
                 side: THREE.BackSide,
                 depthWrite: false,
@@ -743,35 +761,108 @@
                 return min + Math.random() * (max - min);
             }
 
+            function findNodeById(id) {
+                const sid = String(id);
+                return allNodes.find((node) => node.id === sid) ?? null;
+            }
+
+            function updateTooltipContent(node) {
+                tooltipTitle.textContent = node.title;
+                tooltipMeta.textContent = `${node.referenceCount} reference${node.referenceCount !== 1 ? "s" : ""} · ${node.linkedIds.length || "—"} links`;
+            }
+
+            function postToFlutter(payload) {
+                const message =
+                    typeof payload === "string"
+                        ? payload
+                        : JSON.stringify(payload);
+
+                if (window.chrome?.webview) {
+                    window.chrome.webview.postMessage(message);
+                    return true;
+                }
+
+                if (window.FlutterBridge) {
+                    window.FlutterBridge.postMessage(message);
+                    return true;
+                }
+
+                return false;
+            }
+
             function buildNode(data) {
+                // ── Map DB fields from getUniverseData() ──────────────────────────────
+                // DB sends: { id, title, orbitSignature, isFavorite, sentiment, linkedIds }
+                // orbitSignature = first float of the embedding vector (–1..1).
+                //   We use it to deterministically place notes with similar content near
+                //   each other: same signature → same orbital shell → visual clustering.
+                // isFavorite → slightly larger node + gold tint on halo
+                // sentiment  → 'positive' | 'negative' | 'neutral' | null (future use)
+
+                const sig = data.orbitSignature ?? null;
+                const isFavorite = data.isFavorite ?? false;
+                const isTrashed = data.isTrashed ?? false;
+                const sentiment = data.sentiment ?? null;
+
+                // Orbit radius: if embedding exists, map signature (–1..1) → (minOrbit..maxOrbit)
+                // so similar notes cluster at the same depth. If no embedding yet (sig=null/0),
+                // spread randomly across the full range so notes don't stack on each other.
+                const hasEmbedding = sig !== null && sig !== 0.0;
+                const orb =
+                    data.orbitRadius ??
+                    (hasEmbedding
+                        ? CFG.minOrbit +
+                          ((sig + 1) / 2) * (CFG.maxOrbit - CFG.minOrbit)
+                        : randRange(CFG.minOrbit, CFG.maxOrbit));
+
+                // Node size: favorites are 20% larger. Fall back to referenceCount if
+                // the DB hasn't computed embeddings yet.
                 const refCount =
                     data.referenceCount ?? Math.floor(randRange(1, 8));
-                const radius = CFG.nodeBaseRadius * (0.7 + refCount * 0.12);
+                const baseRadius = CFG.nodeBaseRadius * (0.7 + refCount * 0.12);
+                const radius = isFavorite ? baseRadius * 1.2 : baseRadius;
 
-                // All nodes are dim white — they are stars, not jewels
+                // Theta/phi: deterministic from the node id so positions survive a
+                // syncUniverse() call without teleporting (same id → same starting angle).
+                // We use a simple hash of the string id so Flutter's integer ids map cleanly.
+                const idHash = [...(data.id?.toString() ?? "0")].reduce(
+                    (acc, c) => (acc * 31 + c.charCodeAt(0)) & 0xfffffff,
+                    0,
+                );
+                const theta =
+                    data.theta ?? ((idHash % 1000) / 1000) * Math.PI * 2;
+                const phi =
+                    data.phi ?? Math.acos(2 * ((idHash % 997) / 997) - 1);
+
+                // ── Mesh ──────────────────────────────────────────────────────────────
                 const white = new THREE.Color(0xffffff);
-
                 const geo = new THREE.IcosahedronGeometry(radius, 2);
                 const mat = new THREE.MeshStandardMaterial({
                     color: white,
                     emissive: white,
-                    emissiveIntensity: 0.28,
+                    emissiveIntensity: 0.45,
                     roughness: 0.5,
                     metalness: 0.2,
+                    transparent: true,
+                    opacity: isTrashed ? 0.35 : 1.0,
                 });
                 const mesh = new THREE.Mesh(geo, mat);
 
-                // Per-node halo — white rim glow, invisible at rest
+                // ── Per-node halo ─────────────────────────────────────────────────────
+                // Favorites get a warm gold halo tint even at rest (subtle).
+                const haloColor = isFavorite
+                    ? new THREE.Color(1.0, 0.88, 0.4)
+                    : new THREE.Color(0xffffff);
                 const haloGeo = new THREE.SphereGeometry(radius * 2.8, 16, 16);
                 const haloM = new THREE.ShaderMaterial({
                     uniforms: {
-                        nodeColor: { value: new THREE.Color(0xffffff) },
-                        opacity: { value: 0.0 },
+                        nodeColor: { value: haloColor },
+                        opacity: { value: isFavorite ? 0.08 : 0.0 },
                     },
                     vertexShader: `varying vec3 vN; void main(){ vN=normalize(normalMatrix*normal); gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
                     fragmentShader: `uniform vec3 nodeColor; uniform float opacity; varying vec3 vN;
-                void main(){ float r=1.0-abs(dot(vN,vec3(0,0,1))); float a=pow(r,2.5)*opacity;
-                gl_FragColor=vec4(nodeColor,a); }`,
+      void main(){ float r=1.0-abs(dot(vN,vec3(0,0,1))); float a=pow(r,2.5)*opacity;
+      gl_FragColor=vec4(nodeColor,a); }`,
                     transparent: true,
                     side: THREE.BackSide,
                     depthWrite: false,
@@ -780,48 +871,42 @@
                 const haloMesh = new THREE.Mesh(haloGeo, haloM);
                 mesh.add(haloMesh);
 
-                // Orbital coordinates
-                const theta = data.theta ?? Math.random() * Math.PI * 2;
-                const phi = data.phi ?? Math.acos(2 * Math.random() - 1);
-                const orb =
-                    data.orbitRadius ?? randRange(CFG.minOrbit, CFG.maxOrbit);
-
+                // ── Initial position on its orbital shell ─────────────────────────────
                 mesh.position.set(
                     orb * Math.sin(phi) * Math.cos(theta),
-                    orb * Math.sin(phi) * Math.sin(theta),
                     orb * Math.cos(phi),
+                    orb * Math.sin(phi) * Math.sin(theta),
                 );
 
                 nodesGroup.add(mesh);
 
-                // Stable orbit: theta & phi advance each frame at constant angular velocity.
-                // The node's TARGET position is always on its orbit shell. A spring pulls
-                // the actual mesh position toward the target — so drag/disturbance decays
-                // smoothly back to orbit instead of spiralling in or out.
                 const angVel =
                     randRange(CFG.minAngVel, CFG.maxAngVel) *
                     (Math.random() < 0.5 ? 1 : -1);
 
                 const node = {
-                    id: data.id ?? String(allNodes.length),
-                    title: data.title ?? `Node ${allNodes.length}`,
+                    id: data.id?.toString() ?? String(allNodes.length),
+                    title: data.title ?? `Note ${allNodes.length}`,
                     mesh,
                     haloMesh,
                     orbitTheta: theta,
                     orbitPhi: phi,
                     orbitRadius: orb,
-                    originalOrbitRadius: orb, // never mutated — drag always returns here
+                    originalOrbitRadius: orb,
                     angVelTheta: angVel,
                     angVelPhi: angVel * randRange(0.08, 0.25),
                     pulsePhase: Math.random() * Math.PI * 2,
                     referenceCount: refCount,
-                    linkedIds: data.linkedIds ?? [],
+                    linkedIds: (data.linkedIds ?? []).map(String), // ensure string ids
+                    isFavorite,
+                    isTrashed,
+                    sentiment,
                     isIsolated: false,
                     velocity: new THREE.Vector3(),
                     edgeToCore: null,
                     highlighted: false,
                     traversed: false,
-                    heat: 0.0, // 0 = cool white, 1 = fully hot orange
+                    heat: 0.0,
                 };
 
                 return node;
@@ -881,24 +966,11 @@
                     allEdges.push(edge);
                 });
 
-                // Inter-node edges (proximity or linkedIds)
-                allNodes.forEach((node, i) => {
-                    const targets = node.linkedIds.length
-                        ? node.linkedIds
-                              .map((lid) => allNodes.find((n) => n.id === lid))
-                              .filter(Boolean)
-                        : allNodes
-                              .filter((n) => n !== node)
-                              .sort(
-                                  (a, b) =>
-                                      node.mesh.position.distanceTo(
-                                          a.mesh.position,
-                                      ) -
-                                      node.mesh.position.distanceTo(
-                                          b.mesh.position,
-                                      ),
-                              )
-                              .slice(0, 2);
+                // Inter-node edges come only from real DB-backed links.
+                allNodes.forEach((node) => {
+                    const targets = node.linkedIds
+                        .map((lid) => allNodes.find((n) => n.id === lid))
+                        .filter(Boolean);
 
                     targets.forEach((target) => {
                         const exists = allEdges.some(
@@ -907,7 +979,7 @@
                                     e.toId === target.id) ||
                                 (e.fromId === target.id && e.toId === node.id),
                         );
-                        if (!exists && Math.random() > 0.25) {
+                        if (!exists) {
                             allEdges.push(buildEdge(node, target, false));
                         }
                     });
@@ -916,14 +988,56 @@
                 // node/edge counts available via window.neuraline.getStats()
             }
 
-            // Seed with default nodes
-            initNodes(
-                Array.from({ length: CFG.numNodes }, (_, i) => ({
-                    id: String(i),
-                    title: `Note ${i + 1}`,
-                    referenceCount: Math.floor(randRange(1, 9)),
-                })),
+            function removeNodeById(id) {
+                const sid = String(id);
+                const node = findNodeById(sid);
+                if (!node) return null;
+
+                if (selectedNode?.id === sid) {
+                    selectedNode = null;
+                    tooltip.classList.remove("visible");
+                    controls.autoRotate = autoRotating;
+                    renderer.domElement.style.cursor = "crosshair";
+                }
+
+                if (hoveredNode?.id === sid) {
+                    hoveredNode = null;
+                }
+
+                if (dragNode?.id === sid) {
+                    dragNode = null;
+                    controls.enabled = true;
+                }
+
+                const edgesToRemove = allEdges.filter(
+                    (edge) => edge.fromId === sid || edge.toId === sid,
+                );
+                edgesToRemove.forEach((edge) => {
+                    edgesGroup.remove(edge.line);
+                    edge.geometry.dispose();
+                    edge.line.material.dispose();
+                });
+                allEdges = allEdges.filter(
+                    (edge) => edge.fromId !== sid && edge.toId !== sid,
+                );
+
+                nodesGroup.remove(node.mesh);
+                node.haloMesh.geometry.dispose();
+                node.haloMesh.material.dispose();
+                node.mesh.geometry.dispose();
+                node.mesh.material.dispose();
+                allNodes = allNodes.filter((entry) => entry.id !== sid);
+
+                return node.id;
+            }
+
+            // Notes are injected by Flutter before the WebView loads, so the first
+            // rendered frame already has the correct node count and metadata.
+            const initialNodes = JSON.parse(
+                document.getElementById("initial-nodes-data")?.textContent ??
+                    "[]",
             );
+            initNodes(initialNodes);
 
             // ═══════════════════════════════════════════════════════════
             //  DRAG / INTERACTION
@@ -934,8 +1048,8 @@
             const planeNormal = new THREE.Vector3();
             const dragOffset = new THREE.Vector3();
 
-            let selectedNode = null; // persists while note is open
-            let hoveredNode = null; // temporary, resets on mouse move
+            let selectedNode = null; // persists while editor is open for that note
+            let hoveredNode = null;
             let dragNode = null;
             let lastDragPos = new THREE.Vector3();
             let dragVelocity = new THREE.Vector3();
@@ -945,33 +1059,22 @@
             const tooltipMeta = document.getElementById("tooltip-meta");
 
             function setHover(node) {
-                // Don't change visual if hovering the selected node
-                if (node === selectedNode) return;
                 if (hoveredNode === node) return;
-
-                // Reset previous hover (but not selected)
-                if (
-                    hoveredNode &&
-                    hoveredNode !== selectedNode &&
-                    !hoveredNode.isIsolated
-                ) {
-                    hoveredNode.mesh.material.emissiveIntensity =
-                        CFG.nodeIdleEmissive;
+                if (hoveredNode && !hoveredNode.isIsolated) {
+                    hoveredNode.mesh.material.emissiveIntensity = 0.8;
                     hoveredNode.haloMesh.material.uniforms.opacity.value = 0.0;
                     controls.autoRotate = prevAutoRotate;
                 }
-
                 hoveredNode = node;
-                if (node && node !== selectedNode) {
+                if (node) {
                     node.mesh.material.emissiveIntensity = 2.5;
                     node.haloMesh.material.uniforms.opacity.value = 0.7;
-                    tooltipTitle.textContent = node.title;
-                    tooltipMeta.textContent = `${node.referenceCount} reference${node.referenceCount !== 1 ? "s" : ""} · ${node.linkedIds.length || "—"} links`;
+                    updateTooltipContent(node);
                     tooltip.classList.add("visible");
                     prevAutoRotate = controls.autoRotate;
                     controls.autoRotate = false;
                     renderer.domElement.style.cursor = "pointer";
-                } else if (!selectedNode) {
+                } else {
                     tooltip.classList.remove("visible");
                     renderer.domElement.style.cursor = "crosshair";
                 }
@@ -1019,16 +1122,11 @@
 
                 controls.enabled = false;
 
-                // Flutter callback - webview_windows
-                if (window.chrome && window.chrome.webview) {
-                    window.chrome.webview.postMessage(
-                        JSON.stringify({ event: "nodeClick", id: node.id }),
-                    );
-                } else if (window.FlutterBridge) {
-                    window.FlutterBridge.postMessage(
-                        JSON.stringify({ event: "nodeClick", id: node.id }),
-                    );
-                }
+                const numericId = Number.parseInt(node.id, 10);
+                postToFlutter({
+                    event: "nodeClick",
+                    id: Number.isNaN(numericId) ? node.id : numericId,
+                });
             });
 
             renderer.domElement.addEventListener("mouseup", () => {
@@ -1047,41 +1145,6 @@
                 }
                 dragNode = null;
                 controls.enabled = true;
-            });
-
-            // Right-click context menu
-            renderer.domElement.addEventListener("contextmenu", (e) => {
-                e.preventDefault();
-                const rect = renderer.domElement.getBoundingClientRect();
-                const mouseX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-                const mouseY = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-                raycaster.setFromCamera(
-                    new THREE.Vector2(mouseX, mouseY),
-                    camera,
-                );
-                const hits = raycaster.intersectObjects(
-                    nodesGroup.children,
-                    false,
-                );
-                if (hits.length) {
-                    const node = allNodes.find(
-                        (n) => n.mesh === hits[0].object,
-                    );
-                    if (node) {
-                        const msg = JSON.stringify({
-                            event: "nodeRightClick",
-                            id: node.id,
-                            title: node.title,
-                            x: e.clientX,
-                            y: e.clientY,
-                        });
-                        if (window.chrome && window.chrome.webview) {
-                            window.chrome.webview.postMessage(msg);
-                        } else if (window.FlutterBridge) {
-                            window.FlutterBridge.postMessage(msg);
-                        }
-                    }
-                }
             });
 
             // Touch support
@@ -1103,50 +1166,84 @@
             let autoRotating = true;
 
             // ═══════════════════════════════════════════════════════════
-            //  LLM STATE
+            //  CORE STATE
             // ═══════════════════════════════════════════════════════════
-            let llmState = "idle"; // 'idle' | 'active' | 'traversing'
+            let llmState = "neural_drift";
+            let llmStateIntensity = 1.0;
             const badge = document.getElementById("llm-badge");
             const llmLabel = document.getElementById("llm-label");
-            const llmDot = document.getElementById("llm-dot");
+            const CORE_STATE_META = {
+                idle: {
+                    canonical: "neural_drift",
+                    badgeClass: "",
+                    label: "Idle",
+                    color: 0x5b8eff,
+                },
+                active: {
+                    canonical: "neural_fire",
+                    badgeClass: "fire",
+                    label: "Generating",
+                    color: 0xff6b35,
+                },
+                traversing: {
+                    canonical: "traversing",
+                    badgeClass: "traverse",
+                    label: "Traversing",
+                    color: 0xa259ff,
+                },
+                neural_drift: {
+                    canonical: "neural_drift",
+                    badgeClass: "",
+                    label: "Neural Drift",
+                    color: 0x5b8eff,
+                },
+                neural_fire: {
+                    canonical: "neural_fire",
+                    badgeClass: "fire",
+                    label: "Neural Fire",
+                    color: 0xff6b35,
+                },
+                neural_sync: {
+                    canonical: "neural_sync",
+                    badgeClass: "sync",
+                    label: "Neural Sync",
+                    color: 0x43d3c5,
+                },
+                neural_storm: {
+                    canonical: "neural_storm",
+                    badgeClass: "storm",
+                    label: "Neural Storm",
+                    color: 0xff5d73,
+                },
+            };
 
-            function setLLMState(s) {
-                llmState = s;
-                badge.className =
-                    s === "active"
-                        ? "active"
-                        : s === "traversing"
-                          ? "traverse"
-                          : "";
-                llmLabel.textContent =
-                    {
-                        idle: "Idle",
-                        active: "Generating",
-                        traversing: "Traversing",
-                    }[s] ?? "Idle";
-                // Core color shift
-                // active = bright white-blue (generating, cool energy)
-                // traversing = idle blue (heat system overrides per-frame during actual traversal)
-                const col = {
-                    idle: 0x5b8eff,
-                    active: 0xadd8ff,
-                    traversing: 0x5b8eff,
-                }[s];
+            function applyCoreState(state, intensity = 1.0) {
+                const meta =
+                    CORE_STATE_META[state] ?? CORE_STATE_META.neural_drift;
+                llmState = meta.canonical;
+                llmStateIntensity = intensity;
+                badge.className = meta.badgeClass;
+                llmLabel.textContent = meta.label;
+                const col = meta.color;
                 coreSolid.material.color.setHex(col);
                 coreSolid.material.emissive.setHex(col);
                 coreLight.color.setHex(col);
                 haloMat.uniforms.coreColor.value.setHex(col);
             }
 
+            function applyLLMState(s) {
+                applyCoreState(s, 1.0);
+            }
+
+            applyCoreState("neural_drift", 1.0);
+
             // ═══════════════════════════════════════════════════════════
             //  FLUTTER BRIDGE  (window.neuraline)
             // ═══════════════════════════════════════════════════════════
             window.neuraline = {
-                // Focus camera on a node by id - NO, keep centered on core
+                // Focus glow on a node by id (Flutter calls this after AI traversal)
                 focusNode(id) {
-                    // Keep camera centered on core (0,0,0)
-                    // Don't move target to node - let user orbit around core
-                    const node = allNodes.find((n) => n.id === id);
+                    const node = findNodeById(id);
                     if (!node) return;
                     node.highlighted = true;
                     setTimeout(() => {
@@ -1154,21 +1251,116 @@
                     }, 3000);
                 },
 
-                // Drive the core state: 'idle' | 'active' | 'traversing'
-                setLLMState(s) {
-                    setLLMState(s);
+                setCoreState(state, intensity = 1.0) {
+                    applyCoreState(state, intensity);
                 },
 
-                // Highlight nodes the LLM is currently reading
+                // Backwards-compatible bridge for existing app code.
+                setLLMState(s) {
+                    applyLLMState(s);
+                },
+
+                // Highlight nodes the LLM is currently reading.
+                // ids come from Flutter as integers — coerce to string to match node.id.
                 setTraversed(ids) {
+                    const strIds = ids.map(String);
                     allNodes.forEach((n) => {
-                        n.traversed = ids.includes(n.id);
+                        n.traversed = strIds.includes(n.id);
                     });
                 },
 
-                // Replace node list from Flutter
+                // Replace node list from Flutter (called by syncUniverse in NeuralineCubit)
                 setNodes(nodeDataArr) {
                     initNodes(nodeDataArr);
+                },
+
+                updateNode(nodeData) {
+                    let node = findNodeById(nodeData.id);
+                    if (!node) {
+                        return this.spawnNode(nodeData);
+                    }
+
+                    node.title = nodeData.title ?? node.title;
+                    node.referenceCount =
+                        nodeData.referenceCount ?? node.referenceCount;
+                    node.linkedIds = (nodeData.linkedIds ?? node.linkedIds).map(
+                        String,
+                    );
+                    node.isFavorite = nodeData.isFavorite ?? node.isFavorite;
+                    node.isTrashed = nodeData.isTrashed ?? node.isTrashed;
+                    node.sentiment = nodeData.sentiment ?? node.sentiment;
+
+                    if (node === selectedNode || node === hoveredNode) {
+                        updateTooltipContent(node);
+                    }
+
+                    return node.id;
+                },
+
+                // Called when Flutter creates a note after the sphere is already live.
+                // It appears far outside the orbital shell, then gravity reels it in.
+                spawnNode(nodeData) {
+                    const existingNode = findNodeById(nodeData.id);
+                    if (existingNode) {
+                        return this.updateNode(nodeData);
+                    }
+
+                    const orb =
+                        nodeData.orbitRadius ??
+                        randRange(CFG.minOrbit, CFG.maxOrbit);
+                    const spawnR = orb * (3 + Math.random());
+                    const theta = Math.random() * Math.PI * 2;
+                    const phi = Math.acos(2 * Math.random() - 1);
+
+                    const node = buildNode({
+                        ...nodeData,
+                        theta,
+                        phi,
+                        orbitRadius: orb,
+                    });
+                    allNodes.push(node);
+
+                    node.mesh.position.set(
+                        spawnR * Math.sin(phi) * Math.cos(theta),
+                        spawnR * Math.cos(phi),
+                        spawnR * Math.sin(phi) * Math.sin(theta),
+                    );
+                    node.isIsolated = true;
+                    node.velocity
+                        .copy(node.mesh.position)
+                        .negate()
+                        .normalize()
+                        .multiplyScalar(0.5);
+
+                    const edge = buildEdge(node, null, true);
+                    node.edgeToCore = edge;
+                    allEdges.push(edge);
+
+                    return node.id;
+                },
+
+                removeNode(id) {
+                    return removeNodeById(id);
+                },
+
+                // Called when the editor opens for a note — keeps that node persistently lit.
+                // Matches selectNode(int id) in NeuralineCubit.
+                selectNode(id) {
+                    const node = findNodeById(id);
+                    if (!node) return;
+                    selectedNode = node;
+                    tooltip.classList.add("visible");
+                    updateTooltipContent(node);
+                    controls.autoRotate = false;
+                    renderer.domElement.style.cursor = "pointer";
+                },
+
+                // Called when the editor closes — returns node to normal resting state.
+                clearSelectedNode() {
+                    selectedNode = null;
+                    tooltip.classList.remove("visible");
+                    controls.autoRotate = autoRotating;
+                    renderer.domElement.style.cursor = "crosshair";
                 },
 
                 // Flatten / restore — called from Flutter
@@ -1185,103 +1377,6 @@
                 // Bloom intensity — called from Flutter dim toggle
                 setDim(v) {
                     bloomPass.strength = v ? 0.3 : 0.9;
-                },
-
-                // Select and keep node selected (while editor is open).
-                // Visual state is NOT set here — the animate loop enforces it
-                // every frame so it can never be overwritten.
-                selectNode(nodeId) {
-                    const node = allNodes.find((n) => n.id === nodeId);
-                    if (!node) return;
-                    selectedNode = node;
-                    tooltipTitle.textContent = node.title;
-                    tooltipMeta.textContent = `${node.referenceCount} reference${node.referenceCount !== 1 ? "s" : ""} · ${node.linkedIds.length || "—"} links`;
-                    tooltip.classList.add("visible");
-                    controls.autoRotate = false;
-                    renderer.domElement.style.cursor = "pointer";
-                },
-
-                // Clear selection when editor closes.
-                clearSelectedNode() {
-                    selectedNode = null;
-                    tooltip.classList.remove("visible");
-                    controls.autoRotate = true;
-                    renderer.domElement.style.cursor = "crosshair";
-                },
-
-                setNodes(noteData) {
-                    noteData.forEach((note) => {
-                        const id = note.id.toString(); // Safety: Ensure ID is a string
-                        const sig = note.orbitSignature || 0;
-
-                        // Calculate orbit based on similarity
-                        const radius = 30 + sig * 15;
-                        const speed = 0.002 + Math.abs(sig) * 0.003;
-
-                        if (!nodes.has(id)) {
-                            // New Node: Create it
-                            const node = createNode(
-                                id,
-                                note.title,
-                                radius,
-                                speed,
-                            );
-                            nodes.set(id, node);
-                        } else {
-                            // Existing Node: Drift to new orbit if similarity changed
-                            const node = nodes.get(id);
-                            node.orbitRadius = radius;
-                            node.orbitSpeed = speed;
-                        }
-                    });
-                },
-
-                // Create new node (spawns outside, gets dragged towards orbit)
-                createNode(nodeData) {
-                    // Spawn far outside visible area
-                    const spawnRadius = CFG.maxOrbit + 50 + Math.random() * 30;
-                    const theta = Math.random() * Math.PI * 2;
-                    const phi = Math.acos(2 * Math.random() - 1);
-                    const newNodeData = {
-                        ...nodeData,
-                        orbitRadius: spawnRadius,
-                        theta: theta,
-                        phi: phi,
-                    };
-                    const node = buildNode(newNodeData);
-                    allNodes.push(node);
-
-                    // Create edge to core
-                    const edge = buildEdge(node, null, true);
-                    node.edgeToCore = edge;
-                    allEdges.push(edge);
-
-                    // Set as selected and create "dragging" effect towards orbit
-                    hoveredNode = node;
-                    node.mesh.material.emissiveIntensity =
-                        CFG.nodeHoverEmissive;
-                    node.haloMesh.material.uniforms.opacity.value = 0.85;
-                    tooltipTitle.textContent = node.title;
-                    tooltip.classList.add("visible");
-
-                    // Tell Flutter about the new node
-                    if (window.chrome && window.chrome.webview) {
-                        window.chrome.webview.postMessage(
-                            JSON.stringify({
-                                event: "nodeCreated",
-                                id: node.id,
-                                title: node.title,
-                            }),
-                        );
-                    } else if (window.FlutterBridge) {
-                        window.FlutterBridge.postMessage(
-                            JSON.stringify({
-                                event: "nodeCreated",
-                                id: node.id,
-                                title: node.title,
-                            }),
-                        );
-                    }
                 },
             };
 
@@ -1303,13 +1398,15 @@
 
                 // ── Core animation ─────────────────────────────────────
                 const pSpeed = CFG.pulseSpeed[llmState] ?? 1.2;
-                const pulse = 1 + Math.sin(time * pSpeed) * 0.04;
+                const pulse =
+                    1 + Math.sin(time * pSpeed) * 0.04 * llmStateIntensity;
                 coreSolid.scale.setScalar(pulse);
                 coreWire1.rotation.y = time * 0.22;
                 coreWire1.rotation.x = time * 0.11;
                 coreWire2.rotation.y = -time * 0.17;
                 coreWire2.rotation.z = time * 0.09;
-                coreLight.intensity = 12 + Math.sin(time * pSpeed) * 6;
+                coreLight.intensity =
+                    12 + Math.sin(time * pSpeed) * 6 * llmStateIntensity;
 
                 // ── Hover raycasting (only when not dragging) ──────────
                 if (!dragNode) {
@@ -1327,47 +1424,11 @@
                     );
                 }
 
-                // ── Heat dynamics ───────────────────────────────────────
-                // Each node's heat ramps up while traversed, decays slowly when not.
-                // globalHeat drives the core colour shift.
-                let globalHeat = 0;
-                allNodes.forEach((node) => {
-                    node.heat = node.traversed
-                        ? Math.min(1.0, node.heat + delta * CFG.heatRampRate)
-                        : Math.max(0.0, node.heat - delta * CFG.heatDecayRate);
-                    if (node.heat > globalHeat) globalHeat = node.heat;
-                });
-
-                // Core temperature — idles at blue, heats through white → amber → orange
-                if (globalHeat > 0.001) {
-                    const cFire =
-                        (Math.sin(time * (3.0 + globalHeat * 7.0)) + 1) * 0.5;
-                    // Base idle colour 0x5b8eff ≈ (0.357, 0.557, 1.0)
-                    const cr = 0.357 + globalHeat * 0.643;
-                    const cg = Math.max(
-                        0,
-                        0.557 +
-                            globalHeat * (0.443 - globalHeat * 0.55) -
-                            cFire * globalHeat * 0.28,
-                    );
-                    const cb = Math.max(
-                        0,
-                        1.0 - globalHeat * (0.88 + cFire * globalHeat * 0.1),
-                    );
-                    const coreCol = new THREE.Color(cr, cg, cb);
-                    coreSolid.material.color.copy(coreCol);
-                    coreSolid.material.emissive.copy(coreCol);
-                    coreLight.color.copy(coreCol);
-                    haloMat.uniforms.coreColor.value.copy(coreCol);
-                    coreSolid.material.emissiveIntensity =
-                        2.5 + globalHeat * 2.5;
-                    coreLight.intensity =
-                        12 + globalHeat * 20 + cFire * globalHeat * 10;
-                }
-
                 // ── Node physics ────────────────────────────────────────
                 allNodes.forEach((node) => {
                     const pos = node.mesh.position;
+                    const trashIntensity = node.isTrashed ? 0.35 : 1.0;
+                    node.mesh.material.opacity = node.isTrashed ? 0.35 : 1.0;
 
                     if (node === dragNode) {
                         // Sync angles only — orbitRadius stays at originalOrbitRadius.
@@ -1452,58 +1513,44 @@
                     node.mesh.scale.setScalar(nodePulse);
 
                     // ── Glow states ──────────────────────────────────────────
-                    // Priority: heat (neuron fire) > selected > hovered > resting
-                    // node.traversed feeds heat; heat decays → natural cooling vibe.
-                    if (node.heat > 0.01) {
-                        // Neuron firing — rapid colour pulse, frequency scales with heat.
-                        // white → amber (HSL ~40°) → orange (HSL ~22°) at peak fire.
-                        const fireFreq = 4.0 + node.heat * 10.0;
-                        const fire =
-                            (Math.sin(time * fireFreq + node.pulsePhase * 2.1) +
-                                1) *
-                            0.5;
-                        const hue = 0.111 - fire * node.heat * 0.044; // 40° → 22°
-                        const sat = node.heat;
-                        const lit = 0.68 - fire * node.heat * 0.18;
-                        const fireCol = new THREE.Color().setHSL(hue, sat, lit);
-                        // At low heat, still appears mostly white
-                        fireCol.lerp(new THREE.Color(1, 1, 1), 1.0 - node.heat);
-                        node.mesh.material.emissive.copy(fireCol);
+                    // Priority: traversed/heat > selected (editor open) > hovered > resting
+                    if (node.traversed) {
+                        node.mesh.material.emissive.setHex(0xa259ff);
                         node.mesh.material.emissiveIntensity =
-                            CFG.nodeIdleEmissive +
-                            node.heat *
-                                (CFG.nodeHoverEmissive - CFG.nodeIdleEmissive) +
-                            fire * node.heat * 0.8;
-                        node.haloMesh.material.uniforms.nodeColor.value.copy(
-                            fireCol,
+                            (1.8 + Math.sin(time * 6) * 0.4) * trashIntensity;
+                        node.haloMesh.material.uniforms.nodeColor.value.setHex(
+                            0xa259ff,
                         );
                         node.haloMesh.material.uniforms.opacity.value =
-                            0.2 + node.heat * 0.72;
+                            0.55 * trashIntensity;
                     } else if (node === selectedNode) {
-                        // Note is open — persistent bright white glow
+                        // Editor is open for this note — persistent bright white glow
                         node.mesh.material.emissive.setHex(0xffffff);
                         node.mesh.material.emissiveIntensity =
-                            CFG.nodeSelectedEmissive +
-                            Math.sin(time * 1.5 + node.pulsePhase) * 0.1;
+                            (2.2 + Math.sin(time * 1.5 + node.pulsePhase) * 0.1) *
+                            trashIntensity;
                         node.haloMesh.material.uniforms.nodeColor.value.setHex(
                             0xffffff,
                         );
-                        node.haloMesh.material.uniforms.opacity.value = 0.85;
+                        node.haloMesh.material.uniforms.opacity.value =
+                            0.85 * trashIntensity;
                     } else if (node === hoveredNode || node.highlighted) {
-                        // Hovered — bright white bloom
+                        // Hover — bright white bloom
                         node.mesh.material.emissive.setHex(0xffffff);
                         node.mesh.material.emissiveIntensity =
-                            CFG.nodeHoverEmissive;
+                            2.8 * trashIntensity;
                         node.haloMesh.material.uniforms.nodeColor.value.setHex(
                             0xffffff,
                         );
-                        node.haloMesh.material.uniforms.opacity.value = 0.65;
+                        node.haloMesh.material.uniforms.opacity.value =
+                            0.65 * trashIntensity;
                     } else {
-                        // Resting — dim white pinprick
+                        // Resting — dim white pinprick. Favorites keep their gold halo hint.
                         node.mesh.material.emissive.setHex(0xffffff);
                         node.mesh.material.emissiveIntensity =
-                            CFG.nodeIdleEmissive;
-                        node.haloMesh.material.uniforms.opacity.value = 0.0;
+                            0.45 * trashIntensity;
+                        node.haloMesh.material.uniforms.opacity.value =
+                            (node.isFavorite ? 0.08 : 0.0) * trashIntensity;
                     }
                 });
 
@@ -1532,45 +1579,35 @@
                     positions[5] = toPos.z;
                     edge.geometry.attributes.position.needsUpdate = true;
 
-                    // Edge heat = max heat of connected nodes.
-                    // Hot edges pulse amber→orange in sync with the from-node fire.
-                    const edgeHeat = Math.max(fromNode.heat, toNode?.heat ?? 0);
-
                     const isSelected =
                         selectedNode &&
                         (edge.fromId === selectedNode.id ||
                             edge.toId === selectedNode.id);
-                    // Hover only activates when edge is cold and not selected
                     const isActive =
-                        edgeHeat < 0.01 &&
                         !isSelected &&
                         hoveredNode &&
                         (edge.fromId === hoveredNode.id ||
                             edge.toId === hoveredNode.id);
+                    const fromTraversed = fromNode.traversed;
+                    const toTraversed = toNode?.traversed ?? false;
+                    const isTraversed = fromTraversed || toTraversed;
+                    const edgeTrashIntensity =
+                        fromNode.isTrashed || toNode?.isTrashed === true
+                            ? 0.35
+                            : 1.0;
 
-                    if (edgeHeat > 0.01) {
-                        // Hot edge — amber/orange cascade, synced to from-node pulse phase
-                        const fireFreq = 4.0 + edgeHeat * 10.0;
-                        const fire =
-                            (Math.sin(time * fireFreq + fromNode.pulsePhase) +
-                                1) *
-                            0.5;
-                        const hue = 0.111 - fire * edgeHeat * 0.044;
-                        const sat = edgeHeat;
-                        const lit = 0.6 - fire * edgeHeat * 0.15;
-                        edge.line.material.color.setHSL(hue, sat, lit);
-                        edge.line.material.opacity =
-                            0.25 +
-                            edgeHeat * (edge.isCoreEdge ? 0.65 : 0.55) +
-                            fire * edgeHeat * 0.2;
+                    if (isTraversed) {
+                        edge.line.material.color.setHex(0xa259ff);
+                        edge.line.material.opacity = 0.5 * edgeTrashIntensity;
                     } else if (isSelected) {
-                        // Note open — white edge glow
+                        // Editor open — persistent white edge glow
                         edge.line.material.color.setHex(0xffffff);
                         edge.line.material.opacity = edge.isCoreEdge
                             ? 0.7
-                            : 0.5;
+                            : 0.45;
+                        edge.line.material.opacity *= edgeTrashIntensity;
                     } else if (isActive) {
-                        // Hover tension — blue → warm white as node stretches
+                        // Tension-colored: blue → warm white as node stretches away
                         const dist = fromPos.distanceTo(toPos);
                         const tension = Math.min(
                             dist / (fromNode.orbitRadius * 1.4),
@@ -1584,12 +1621,14 @@
                         edge.line.material.opacity = edge.isCoreEdge
                             ? 0.75 + tension * 0.2
                             : 0.55 + tension * 0.3;
+                        edge.line.material.opacity *= edgeTrashIntensity;
                     } else {
-                        // Invisible — ghost tether for isolated core edge only
+                        // Invisible — ghost tether for isolated nodes so you see the tether fading
                         edge.line.material.opacity =
                             fromNode.isIsolated && edge.isCoreEdge
                                 ? Math.max(0, 0.12 - fromPos.length() / 60)
                                 : 0.0;
+                        edge.line.material.opacity *= edgeTrashIntensity;
                     }
                 });
 

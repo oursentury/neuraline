@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import 'package:flutter/material.dart';
 import 'package:neuraline/core/models/folder.dart';
 import 'package:neuraline/core/models/note.dart';
 import 'package:neuraline/core/models/objectbox/boxstore.dart';
@@ -10,8 +11,8 @@ class NoteRepository {
   final Box<NoteReference> _refBox;
 
   NoteRepository(ObjectBoxStore store)
-      : _noteBox = store.store.box<NeuralineNote>(),
-        _refBox = store.store.box<NoteReference>();
+    : _noteBox = store.store.box<NeuralineNote>(),
+      _refBox = store.store.box<NoteReference>();
 
   // --- BASIC CRUD ---
 
@@ -20,9 +21,60 @@ class NoteRepository {
     return _noteBox.put(note);
   }
 
-  NeuralineNote? getNote(int id) => _noteBox.get(id);
+  NeuralineNote? getNote(int id) {
+    final note = _noteBox.get(id);
+    return note;
+  }
 
-  bool deleteNote(int id) => _noteBox.remove(id);
+  bool trashNote(int id) {
+    final note = _noteBox.get(id);
+    if (note == null) return false;
+    note.isTrashed = true;
+    note.lastModified = DateTime.now();
+    _noteBox.put(note);
+    return true;
+  }
+
+  bool restoreNote(int id) {
+    final note = _noteBox.get(id);
+    if (note == null) return false;
+    note.isTrashed = false;
+    note.lastModified = DateTime.now();
+    _noteBox.put(note);
+    return true;
+  }
+
+  Set<int> deleteNote(int id) {
+    final note = _noteBox.get(id);
+    if (note == null) return const {};
+
+    final impactedNoteIds = <int>{};
+
+    final outgoingRefs = _refBox.query(NoteReference_.sourceNote.equals(id)).build();
+    final outgoingNotes = outgoingRefs.find();
+    for (final ref in outgoingNotes) {
+      final targetId = ref.targetNote.targetId;
+      if (targetId != 0 && targetId != id) {
+        impactedNoteIds.add(targetId);
+      }
+    }
+    _refBox.removeMany(outgoingNotes.map((ref) => ref.id).toList());
+    outgoingRefs.close();
+
+    final incomingRefs = _refBox.query(NoteReference_.targetNote.equals(id)).build();
+    final incomingNotes = incomingRefs.find();
+    for (final ref in incomingNotes) {
+      final sourceId = ref.sourceNote.targetId;
+      if (sourceId != 0 && sourceId != id) {
+        impactedNoteIds.add(sourceId);
+      }
+    }
+    _refBox.removeMany(incomingNotes.map((ref) => ref.id).toList());
+    incomingRefs.close();
+
+    _noteBox.remove(id);
+    return impactedNoteIds;
+  }
 
   // --- REACTIVE STREAMS ---
 
@@ -53,9 +105,13 @@ class NoteRepository {
         'title': note.title,
         'sentiment': note.sentiment,
         'isFavorite': note.isFavorite,
+        'isTrashed': note.isTrashed,
         'orbitSignature': signature,
+        'referenceCount': note.referencesOut.length,
         // Map outgoing links for the edge visualizer
-        'linkedIds': note.referencesOut.map((ref) => ref.targetNote.targetId.toString()).toList(),
+        'linkedIds': note.referencesOut
+            .map((ref) => ref.targetNote.targetId.toString())
+            .toList(),
       };
     }).toList();
   }
@@ -64,9 +120,17 @@ class NoteRepository {
 
   /// Finding similar notes for the "Similarity Orbit" cluster.
   /// Returns notes sorted by how close they are to the query vector.
-  List<NeuralineNote> findSimilarNotes(Float32List queryVector, {int limit = 5}) {
+  List<NeuralineNote> findSimilarNotes(
+    Float32List queryVector, {
+    int limit = 5,
+  }) {
     final query = _noteBox
-        .query(NeuralineNote_.vectorEmbedding.nearestNeighborsF32(queryVector, limit))
+        .query(
+          NeuralineNote_.vectorEmbedding.nearestNeighborsF32(
+            queryVector,
+            limit,
+          ),
+        )
         .build();
     return query.find();
   }
@@ -79,10 +143,7 @@ class NoteRepository {
     String? text,
     String? path,
   }) {
-    final reference = NoteReference(
-      referencedText: text,
-      selectionPath: path,
-    );
+    final reference = NoteReference(referencedText: text, selectionPath: path);
     reference.sourceNote.target = source;
     reference.targetNote.target = target;
     _refBox.put(reference);
@@ -90,13 +151,15 @@ class NoteRepository {
 
   /// Gets all notes that mention the current note (Backlinks)
   List<NoteReference> getBacklinks(int noteId) {
-    final query = _refBox.query(NoteReference_.targetNote.equals(noteId)).build();
+    final query = _refBox
+        .query(NoteReference_.targetNote.equals(noteId))
+        .build();
     return query.find();
   }
 
   void moveNoteToFolder(NeuralineNote note, NeuralineFolder folder) {
     note.folder.target = folder; // Assign the link
-    _noteBox.put(note);          // Save the note
+    _noteBox.put(note); // Save the note
   }
 
   NeuralineNote createNote({
@@ -117,7 +180,10 @@ class NoteRepository {
     if (folder != null) {
       note.folder.target = folder;
     }
-    _noteBox.put(note);
+    final id = _noteBox.put(note);
+    debugPrint(
+      'NoteRepository.createNote: put returned id=$id, note.id=${note.id}',
+    );
     return note;
   }
 

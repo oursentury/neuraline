@@ -10,12 +10,14 @@ class NeuralineNoteEditor extends StatefulWidget {
   final int noteId;
   final String initialContent;
   final Function(int wordCount, int charCount)? onWordCountChanged;
+  final Function(String title)? onTitleChanged;
 
   const NeuralineNoteEditor({
     super.key,
     required this.initialContent,
     required this.noteId,
     this.onWordCountChanged,
+    this.onTitleChanged,
   });
 
   @override
@@ -30,6 +32,13 @@ class _NeuralineNoteEditorState extends State<NeuralineNoteEditor> {
   Timer? _wordCountTimer;
   int _lastWordCount = 0;
   int _lastCharCount = 0;
+
+  void _emitCurrentWordCounts() {
+    final counters = _wordCountService.documentCounters;
+    _lastWordCount = counters.wordCount;
+    _lastCharCount = counters.charCount;
+    widget.onWordCountChanged?.call(_lastWordCount, _lastCharCount);
+  }
 
   @override
   void initState() {
@@ -59,6 +68,7 @@ class _NeuralineNoteEditorState extends State<NeuralineNoteEditor> {
       debounceDuration: const Duration(milliseconds: 300),
     );
     _wordCountService.register();
+    _emitCurrentWordCounts();
     _wordCountService.addListener(() {
       final counters = _wordCountService.documentCounters;
       if (counters.wordCount != _lastWordCount ||
@@ -76,6 +86,9 @@ class _NeuralineNoteEditorState extends State<NeuralineNoteEditor> {
     _autosaveTimer?.cancel();
     _autosaveTimer = Timer(const Duration(seconds: 2), () {
       final jsonContent = jsonEncode(_editorState.document.toJson());
+      debugPrint(
+        'Autosave: noteId=${widget.noteId}, json length=${jsonContent.length}',
+      );
       context.read<NoteRepository>().updateNoteContent(
         widget.noteId,
         jsonContent,
@@ -88,12 +101,17 @@ class _NeuralineNoteEditorState extends State<NeuralineNoteEditor> {
     _autosaveTimer?.cancel();
     _wordCountTimer?.cancel();
     _editorSubscription?.cancel();
+    _wordCountService.dispose();
     _editorState.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    // Debug: log what content we're rendering
+    debugPrint(
+      'NeuralineNoteEditor: noteId=${widget.noteId}, content length=${widget.initialContent.length}',
+    );
     return AppFlowyEditor(
       editorState: _editorState,
       editable: true,

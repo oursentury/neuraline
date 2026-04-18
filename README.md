@@ -1,130 +1,143 @@
-# Neuraline – The Living Mind Space
+# Neuraline Core: Local Intelligence & Reactive 3D Visualization
 
-> A smart note‑taking app where your thoughts become a living, breathing 3D universe.  
-> Notes are nodes. Connections are edges. The core is an agentic LLM.  
-> Gravity, pulsing, isolation, and real‑time search – all inside a sphere you can touch, spin, and flatten.
+Neuraline Core is the agentic heart of the application. It combines a local-first LLM direction for the "Core" with a reactive Three.js particle universe, a Flutter shell, and ObjectBox-backed notes.
 
-## ✨ Vision
+The current codebase already uses:
 
-Neuraline is not another note‑taking app. It is a **knowledge organism**:
+- Flutter for the app shell and editor panel orchestration
+- AppFlowy Editor for note editing
+- Three.js in a desktop WebView for the living sphere
+- ObjectBox for note storage, links, and graph metadata
 
-- A **glowing core** (the LLM interface) that pulses when idle, races when generating, and glows when traversing your thoughts.
-- **Nodes** that orbit, stretch, detach, and reattach – each one a note, scaled by how often it’s referenced.
-- **Edges** that behave like living threads – elastic, coloured by tension.
-- A **3D spherical web** that can be flattened to 2D, zoomed, spun, and dimmed.
-- **Workspaces** where multiple people collaborate and their LLMs talk to each other.
-- An **agentic LLM** that can manipulate the entire app via natural language.
+The current direction adds:
 
-## 🧭 Current Architecture Decision
+- A pop-out `Whisper to Core` chat panel beside the sphere
+- Workflow overrides that let the user shape how the core responds or acts
+- A richer core-state bridge so the Three.js core can react to chat, traversal, tool sync, and failure states
 
-We start with **Option 1** (proven, fast to iterate) and later migrate to **Option 2** (maximum performance).
+## System Architecture
 
-| Phase | Renderer | UI / Editor | Query Engine |
-|-------|----------|-------------|---------------|
-| **Now (prototype → alpha)** | Three.js inside Flutter WebView | Flutter + AppFlowy (Notion‑like) | Pure Dart + sqlite_vec (later Rust HTTP) |
-| **Future (beta → production)** | Rust + wgpu (custom engine) | Flutter + AppFlowy | Rust FFI or local HTTP server |
+1. Inference Engine: MediaPipe LLM Inference API
+   - Model target: Gemma 2 2B, quantized for local use
+   - Backend target: GPU-accelerated where available, CPU fallback otherwise
+2. Reactive UI: Three.js WebGL scene hosted in a Flutter desktop WebView
+3. Data Persistence: ObjectBox for notes, note references, trash state, and graph metadata
+4. State Management: Flutter Cubit/BLoC to synchronize notes, chat state, and Three.js core behavior
 
-**Why?**  
-- You are strong in **Flutter** – the editor and app shell must ship fast.  
-- You are learning **Rust** – the perfect language for the high‑performance query engine and, later, the 3D renderer.  
-- **Three.js** lets you prototype the “alive” feeling (gravity, pulsing, stretching) in days, not months.
+## The Living Core
 
-## 🚀 Current Prototype
+The Neuraline Core is not treated as a static chatbot. The 3D visualization reacts to the internal state of the core, and those behaviors are merged with the existing traversal states already present in the app.
 
-A single‑file HTML/Three.js demo that already implements:
+### Core Behavioral States
 
-- Glowing **core** with idle pulse (emissive intensity + scale)
-- One **node** that orbits due to gravity + initial velocity
-- **Stretchy edge** that updates in real time
-- **Drag the node** → edge stretches, release → gravity pulls back (fling to separate)
-- **Random node pulsing** (each node has its own heartbeat)
-- **Zoom, pan, rotate** (OrbitControls)
+| State | Logic Trigger | Visual Behavior |
+| --- | --- | --- |
+| `NEURAL_DRIFT` | Idle / waiting / chat opened | Slow pulse, calm core glow |
+| `NEURAL_FIRE` | Token streaming / active response generation | Faster pulse, hotter glow |
+| `NEURAL_SYNC` | Agent action or tool execution | Convergent pulse and brighter sync color |
+| `NEURAL_STORM` | Error / block / failed action | Aggressive red-shifted instability |
+| `TRAVERSING` | Search traversal through memory graph | Existing traversal emphasis remains active |
 
-👉 **Try it:** Save [`neuraline_prototype.html`](./neuraline_prototype.html) and open in any modern browser.
+The Three.js bridge is exposed through `window.neuraline`, with:
 
-## 🗺️ Roadmap (Solo Developer)
+- `setCoreState(state, intensity)`
+- `setLLMState(state)` for backwards compatibility
+- `setTraversed(ids)` to highlight traversal paths
 
-### Sprint 1 – Core 3D prototype (✅ done)
-- [x] Three.js scene with core, one node, gravity, drag, edge.
-- [ ] Add 10+ nodes, each with random initial orbit.
-- [ ] Implement node scaling based on reference count (mock data).
+## Agentic Capabilities
 
-### Sprint 2 – Flutter shell + editor (2 weeks)
-- [ ] Flutter project with `webview_flutter` embedding the prototype.
-- [ ] Integrate **AppFlowy** editor (fork or use as library).
-- [ ] Basic two‑way communication: click node → open note; edit note → update node title in 3D.
-- [ ] Local SQLite database with `sqlite_vec` extension for vector search.
+Neuraline is designed to behave like a local agent by emitting structured action intents that the Flutter host interprets against local app data.
 
-### Sprint 3 – Physics & living behaviors (3 weeks)
-- [ ] Multi‑node gravity & orbital mechanics.
-- [ ] Core state machine: idle / active (token generation) / traversing (highlight path).
-- [ ] Node isolation (hide all but selected node + its cluster).
-- [ ] Flatten to 2D (graph layout toggle).
-- [ ] Separation: fling node → core stops querying it; re‑attach via context menu.
+### Tool Definition Protocol
 
-### Sprint 4 – Agentic LLM & search (3 weeks)
-- [ ] Integrate Ollama with tool calling (create node, link nodes, isolate, flatten).
-- [ ] Live query search: text field → vector search → sphere rotates to best match.
-- [ ] “Whisper to core” – conversational interface to the app.
+The planned command-response structure is:
 
-### Sprint 5 – Workspaces & real‑time collaboration (optional, 4+ weeks)
-- [ ] Multi‑user workspaces (CRDTs or PartyKit).
-- [ ] LLM context sharing between collaborators.
+- `ACTION: [TOOL_NAME] {json_params}`
+- `MESSAGE: [Text for the user]`
 
-### Sprint 6 – Rust migration (performance / scale)
-- [ ] Rewrite 3D renderer in Rust + `wgpu` (embed via Flutter Texture widget).
-- [ ] Replace Dart vector search with Rust HTTP or FFI.
-- [ ] Target 1000+ nodes at 60 FPS.
+### Supported Agent Actions
 
-## 🧱 Tech Stack (Detailed)
+- `trash_note(id)`
+- `notes(title, content)`
+- `search_memory(query)`
+- `maps_to(id)`
 
-| Component | Choice | Notes |
-|-----------|--------|-------|
-| **Editor & app shell** | Flutter + AppFlowy | Notion‑like editing, slash commands, sidebar. |
-| **3D visualizer (v1)** | Three.js in WebView | Proven, rapid iteration. |
-| **3D visualizer (v2)** | Rust + wgpu | Native performance, full control. |
-| **Local database** | SQLite + sqlite_vec | Embedded, fast vector search. |
-| **Vector embeddings** | Ollama (nomic-embed-text) | Local, free, good quality. |
-| **LLM agent** | Ollama + function calling | Or OpenAI API as fallback. |
-| **Rust integration** | Local HTTP server (Axum) → later FFI | Simple to start, easy to replace. |
-| **Real‑time sync** | PartyKit / Liveblocks | For workspaces (future). |
+The current chat panel in the app is scaffolded for this flow and already supports workflow overrides plus a core-state bridge. MediaPipe execution and tool fulfillment are the next layer to wire in.
 
-## 📁 Project Structure (Suggested)
+## Workflow Override
 
-```
-neuraline/
-├── flutter_app/ # Flutter project
-│ ├── lib/
-│ │ ├── editor/ # AppFlowy wrapper
-│ │ ├── data/ # SQLite repositories
-│ │ ├── sphere/ # WebView + JS bridge
-│ │ └── rust_integration/ # HTTP/FFI clients
-│ └── assets/
-│ └── sphere_web/ # Three.js static files
-├── rust_engine/ # Future wgpu renderer + query server
-│ ├── src/
-│ └── Cargo.toml
-└── prototype/ # Current HTML prototype
-└── neuraline_prototype.html
+Workflow Override is a user-defined instruction layer that customizes how the core should perform tasks or respond.
+
+Examples:
+
+- Prefer concise answers
+- Suggest next actions after every reply
+- Bias toward searching memory before proposing a new note
+- Return structured summaries with note ids
+
+In the UI, Workflow Override lives beside `Whisper to Core` and opens inside the chat panel as an editable instruction block.
+
+## Chat Panel
+
+`Whisper to Core` opens a side panel in the same way note editing opens the editor panel.
+
+The panel currently supports:
+
+- A running local chat history
+- Workflow Override editing
+- Core behavior badges reflecting the current Three.js state
+- A clean place to attach MediaPipe token streaming next
+
+Selecting a note opens the editor panel. Opening `Whisper to Core` swaps that side panel into chat mode.
+
+## MediaPipe Integration Direction
+
+The intended local inference path is MediaPipe LLM Inference with a local Gemma model.
+
+```dart
+final options = LlmInferenceOptions(
+  modelPath: _localModelPath,
+  maxTokens: 1024,
+  temperature: 0.7,
+);
 ```
 
+The inference layer should run off the UI thread so the sphere and Flutter shell stay smooth while the core is thinking.
 
-## 🎯 Immediate Next Steps (For You)
+## ObjectBox and Semantic Memory
 
-1. **Open the prototype** – feel the gravity, drag the node, watch it pulse.
-2. **Decide on editor** – clone AppFlowy and run their Flutter demo to see if it fits.
-3. **Build the Flutter WebView wrapper** – load the HTML file, add a basic search bar.
-4. **Add 10 nodes** – modify the Three.js script to create an array of nodes, each with its own position, velocity, and pulse speed.
-5. **Connect Flutter ↔ WebView** – send “node clicked” and “search query” messages.
+ObjectBox stores the primary note graph today. The next step is to add vector embeddings and semantic lookup so the core can search memory before responding.
 
-## 🙌 Contributing (When you’re ready)
+This aligns well with:
 
-This is a solo project for now, but if you later open source it, guidelines will live here.
+- MediaPipe text embeddings for local vector generation
+- semantic search before generation
+- graph-aware actions like traversal, focusing, trashing, and note creation
 
-## 📜 License
+## Deployment Notes
 
-[MIT](LICENSE) – because knowledge should be free, and awe should be shared.
+Because a Gemma-class local model is large, the intended distribution path is:
 
----
+1. First launch downloads or provisions the model
+2. The app verifies model integrity
+3. MediaPipe warms the model for low-latency local inference
 
-*“I want them to never get over the feeling.”* – That’s the only KPI that matters.
+## Current Status
+
+Implemented in this repo now:
+
+- Three.js WebView sphere
+- merged core-state bridge with legacy traversal compatibility
+- note editor side panel
+- chat side panel for `Whisper to Core`
+- workflow override editor in chat
+- ObjectBox-backed notes, links, trash, and delete flows
+
+Planned next:
+
+- MediaPipe model lifecycle
+- real token streaming into chat
+- real tool execution from structured model output
+- semantic memory search and vector embeddings
+
+Neuraline is a private, local universe that thinks with you.
