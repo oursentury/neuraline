@@ -37,7 +37,15 @@ class _NeuralineNoteEditorState extends State<NeuralineNoteEditor> {
     final counters = _wordCountService.documentCounters;
     _lastWordCount = counters.wordCount;
     _lastCharCount = counters.charCount;
-    widget.onWordCountChanged?.call(_lastWordCount, _lastCharCount);
+    
+    // Ensure the callback is executed after the build phase
+    if (mounted) {
+      Future.microtask(() {
+        if (mounted) {
+          widget.onWordCountChanged?.call(_lastWordCount, _lastCharCount);
+        }
+      });
+    }
   }
 
   @override

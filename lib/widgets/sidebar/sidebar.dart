@@ -186,7 +186,7 @@ class Sidebar extends StatelessWidget {
                     padding: const EdgeInsets.fromLTRB(10, 20, 8, 10),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.start,
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                      crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
                         if (state.isExpanded)
                           Expanded(

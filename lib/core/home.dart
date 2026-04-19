@@ -37,7 +37,11 @@ class _HomePageState extends State<HomePage> {
 
   void _updateTitleController(String? newTitle) {
     if (_titleController.text != newTitle && newTitle != null) {
-      _titleController.text = newTitle;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _titleController.text != newTitle) {
+          _titleController.text = newTitle;
+        }
+      });
     }
   }
 

@@ -1,8 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
-import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter_gemma/flutter_gemma.dart';
+import 'package:hux/hux.dart';
+import 'package:neuraline/logic/llm_config.dart';
 import 'package:neuraline/core/models/objectbox/repositories/note_repository.dart';
 import 'package:neuraline/widgets/webview.dart';
 
@@ -19,10 +23,7 @@ class NeuralineChatMessage {
   final String role;
   final String text;
 
-  const NeuralineChatMessage({
-    required this.role,
-    required this.text,
-  });
+  const NeuralineChatMessage({required this.role, required this.text});
 }
 
 class NeuralineIsStarting extends NeuralineState {
@@ -80,22 +81,31 @@ class NeuralineActive extends NeuralineState {
     List<NeuralineChatMessage>? chatMessages,
   }) {
     return NeuralineActive(
-      showEditor:        showEditor        ?? this.showEditor,
-      showChat:          showChat          ?? this.showChat,
-      showWorkflowOverride:
-          showWorkflowOverride ?? this.showWorkflowOverride,
-      selectedNodeId:    selectedNodeId    == _keep ? this.selectedNodeId    : selectedNodeId    as int?,
-      isTraversing:      isTraversing      ?? this.isTraversing,
-      activeNoteId:      activeNoteId      == _keep ? this.activeNoteId      : activeNoteId      as int?,
-      activeNoteContent: activeNoteContent == _keep ? this.activeNoteContent : activeNoteContent as String?,
-      activeNoteTitle:   activeNoteTitle   == _keep ? this.activeNoteTitle   : activeNoteTitle   as String?,
-      referenceCount:    referenceCount    == _keep ? this.referenceCount    : referenceCount    as int?,
-      linkCount:         linkCount         == _keep ? this.linkCount         : linkCount         as int?,
-      workflowOverride:  workflowOverride  ?? this.workflowOverride,
-      coreBehavior:      coreBehavior      ?? this.coreBehavior,
+      showEditor: showEditor ?? this.showEditor,
+      showChat: showChat ?? this.showChat,
+      showWorkflowOverride: showWorkflowOverride ?? this.showWorkflowOverride,
+      selectedNodeId: selectedNodeId == _keep
+          ? this.selectedNodeId
+          : selectedNodeId as int?,
+      isTraversing: isTraversing ?? this.isTraversing,
+      activeNoteId: activeNoteId == _keep
+          ? this.activeNoteId
+          : activeNoteId as int?,
+      activeNoteContent: activeNoteContent == _keep
+          ? this.activeNoteContent
+          : activeNoteContent as String?,
+      activeNoteTitle: activeNoteTitle == _keep
+          ? this.activeNoteTitle
+          : activeNoteTitle as String?,
+      referenceCount: referenceCount == _keep
+          ? this.referenceCount
+          : referenceCount as int?,
+      linkCount: linkCount == _keep ? this.linkCount : linkCount as int?,
+      workflowOverride: workflowOverride ?? this.workflowOverride,
+      coreBehavior: coreBehavior ?? this.coreBehavior,
       coreBehaviorIntensity:
           coreBehaviorIntensity ?? this.coreBehaviorIntensity,
-      chatMessages:      chatMessages      ?? this.chatMessages,
+      chatMessages: chatMessages ?? this.chatMessages,
     );
   }
 }
@@ -112,15 +122,89 @@ class NeuralineCubit extends Cubit<NeuralineState> {
   final GlobalKey<NeuralineWebViewState> sphereKey;
 
   NeuralineCubit(this._repository, this.sphereKey)
-      : super(const NeuralineIsStarting());
+    : super(const NeuralineIsStarting());
+
+  InferenceChat? _llmChat;
+  bool _llmReady = false;
 
   // ── Lifecycle ───────────────────────────────────────────────────────────────
 
   /// Call once from the root widget after BLoC is provided.
   /// Initial nodes are embedded directly into the WebView HTML before first paint.
-  void initialize() {
+  void initialize(BuildContext context) {
     emit(const NeuralineActive());
     _setCoreBehavior('neural_drift');
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _initializeLLM();
+    });
+  }
+
+  Future<void> _initializeLLM() async {
+    try {
+      debugPrint('Neuraline: Starting LLM initialization...');
+
+      final hasActive = FlutterGemma.hasActiveModel();
+      if (hasActive) {
+        final activeModel = await FlutterGemma.getActiveModel();
+        debugPrint('Neuraline: Using existing active model');
+        await _setupChat(activeModel);
+        return;
+      }
+
+      debugPrint('Neuraline: Model not installed. Downloading...');
+
+      final modelPath = await LLMConfig.getModelPath();
+      final url = LLMConfig.downloadUrl;
+
+      final modelFile = File(modelPath);
+      if (!await modelFile.exists()) {
+        await modelFile.parent.create(recursive: true);
+        await FlutterGemma.installModel(
+          modelType: ModelType.gemmaIt,
+        ).fromNetwork(url).withProgress((progress) {
+          debugPrint('LLM Download: $progress%');
+        }).install();
+      }
+
+      await FlutterGemma.installModel(
+        modelType: ModelType.gemmaIt,
+      ).fromFile(modelPath.replaceAll('\\', '/')).install();
+
+      await Future.delayed(const Duration(seconds: 2));
+
+      final installedModel = await FlutterGemma.getActiveModel();
+
+      debugPrint('LLM: After install, getActiveModel = $installedModel');
+      debugPrint('LLM: hasActiveModel = ${FlutterGemma.hasActiveModel()}');
+
+      if (installedModel == null) {
+        debugPrint('LLM: Model install may have failed - trying direct load');
+      } else {
+        await _setupChat(installedModel);
+      }
+    } catch (e) {
+      debugPrint('LLM Init Error: $e');
+    }
+  }
+
+  Future<void> _setupChat(InferenceModel model) async {
+    try {
+      _llmChat = await model.createChat(
+        isThinking: true,
+        temperature: .8,
+        supportsFunctionCalls: true,
+        supportAudio: true,
+        supportImage: true,
+      );
+      await _llmChat!.addQueryChunk(
+        Message.systemInfo(text: LLMConfig.systemInstruction),
+      );
+      _llmReady = true;
+      debugPrint('LLM: Neuraline Governor personality loaded.');
+    } catch (e) {
+      debugPrint('LLM Setup Error: $e');
+    }
   }
 
   // ── Note selection ──────────────────────────────────────────────────────────
@@ -137,22 +221,26 @@ class NeuralineCubit extends Cubit<NeuralineState> {
       return;
     }
 
-    debugPrint('selectNode: $id "${note.title}" (${note.contentJson.length} chars)');
+    debugPrint(
+      'selectNode: $id "${note.title}" (${note.contentJson.length} chars)',
+    );
 
     // Tell the sphere to keep this node lit while the editor is open.
     _js('window.neuraline.selectNode("$id")');
 
-    emit(s.copyWith(
-      showEditor:        true,
-      showChat:          false,
-      showWorkflowOverride: false,
-      selectedNodeId:    id,
-      activeNoteId:      note.id,
-      activeNoteContent: note.contentJson,
-      activeNoteTitle:   note.title,
-      referenceCount:    note.referencesOut.length,
-      linkCount:         note.referencesIn.length,
-    ));
+    emit(
+      s.copyWith(
+        showEditor: true,
+        showChat: false,
+        showWorkflowOverride: false,
+        selectedNodeId: id,
+        activeNoteId: note.id,
+        activeNoteContent: note.contentJson,
+        activeNoteTitle: note.title,
+        referenceCount: note.referencesOut.length,
+        linkCount: note.referencesIn.length,
+      ),
+    );
   }
 
   /// Closes the editor and returns the sphere to its idle state.
@@ -160,13 +248,15 @@ class NeuralineCubit extends Cubit<NeuralineState> {
     final s = _active;
     if (s == null) return;
     _js('window.neuraline.clearSelectedNode()');
-    emit(s.copyWith(
-      showEditor:        false,
-      selectedNodeId:    null,
-      activeNoteId:      null,
-      activeNoteContent: null,
-      activeNoteTitle:   null,
-    ));
+    emit(
+      s.copyWith(
+        showEditor: false,
+        selectedNodeId: null,
+        activeNoteId: null,
+        activeNoteContent: null,
+        activeNoteTitle: null,
+      ),
+    );
   }
 
   void openChat({bool openWorkflowOverride = false}) {
@@ -183,33 +273,34 @@ class NeuralineCubit extends Cubit<NeuralineState> {
           ]
         : s.chatMessages;
 
-    emit(s.copyWith(
-      showEditor: false,
-      showChat: true,
-      showWorkflowOverride: openWorkflowOverride,
-      chatMessages: seededMessages,
-    ));
+    emit(
+      s.copyWith(
+        showEditor: false,
+        showChat: true,
+        showWorkflowOverride: openWorkflowOverride,
+        chatMessages: seededMessages,
+      ),
+    );
     _setCoreBehavior('neural_drift');
   }
 
   void closeChat() {
     final s = _active;
     if (s == null) return;
-    emit(s.copyWith(
-      showChat: false,
-      showWorkflowOverride: false,
-    ));
+    emit(s.copyWith(showChat: false, showWorkflowOverride: false));
     _setCoreBehavior('neural_drift');
   }
 
   void setWorkflowOverrideVisible(bool visible) {
     final s = _active;
     if (s == null) return;
-    emit(s.copyWith(
-      showChat: true,
-      showEditor: false,
-      showWorkflowOverride: visible,
-    ));
+    emit(
+      s.copyWith(
+        showChat: true,
+        showEditor: false,
+        showWorkflowOverride: visible,
+      ),
+    );
   }
 
   void updateWorkflowOverride(String value) {
@@ -228,39 +319,104 @@ class NeuralineCubit extends Cubit<NeuralineState> {
       NeuralineChatMessage(role: 'user', text: trimmed),
     ];
 
-    emit(s.copyWith(
-      showChat: true,
-      showEditor: false,
-      chatMessages: withUserMessage,
-    ));
+    emit(
+      s.copyWith(
+        showChat: true,
+        showEditor: false,
+        chatMessages: withUserMessage,
+      ),
+    );
     _setCoreBehavior('neural_fire', intensity: 1.15);
 
-    await Future.delayed(const Duration(milliseconds: 350));
-
-    final actionIntent = _inferCoreAction(trimmed);
-    if (actionIntent != null) {
-      _setCoreBehavior('neural_sync', intensity: 1.2);
+    if (!_llmReady || _llmChat == null) {
+      // Fallback if LLM isn't ready
+      final fallback = _buildCoreReply(
+        input: trimmed,
+        workflowOverride: s.workflowOverride,
+        actionIntent: null,
+      );
+      emit(
+        _active!.copyWith(
+          chatMessages: [
+            ..._active!.chatMessages,
+            NeuralineChatMessage(role: 'assistant', text: fallback),
+          ],
+        ),
+      );
+      return;
     }
 
-    final latest = _active;
-    if (latest == null) return;
+    try {
+      await _llmChat!.addQueryChunk(Message.text(text: trimmed, isUser: true));
+      final response = await _llmChat!.generateChatResponse();
 
-    final assistantText = _buildCoreReply(
-      input: trimmed,
-      workflowOverride: latest.workflowOverride,
-      actionIntent: actionIntent,
-    );
+      final responseText = response is TextResponse
+          ? response.token
+          : response.toString();
 
-    emit(latest.copyWith(
-      showChat: true,
-      chatMessages: [
-        ...latest.chatMessages,
-        NeuralineChatMessage(role: 'assistant', text: assistantText),
-      ],
-    ));
+      // Parse the JSON intervention
+      try {
+        final Map<String, dynamic> data = jsonDecode(responseText);
+        final String message = data['message'] ?? '...';
+        final interventions = data['interventions'] as List?;
+
+        emit(
+          _active!.copyWith(
+            chatMessages: [
+              ..._active!.chatMessages,
+              NeuralineChatMessage(role: 'assistant', text: message),
+            ],
+          ),
+        );
+
+        // Process interventions
+        if (interventions != null) {
+          for (var item in interventions) {
+            _handleAgenticIntervention(item);
+          }
+        }
+      } catch (e) {
+        // If not valid JSON, just show the response
+        emit(
+          _active!.copyWith(
+            chatMessages: [
+              ..._active!.chatMessages,
+              NeuralineChatMessage(role: 'assistant', text: responseText),
+            ],
+          ),
+        );
+      }
+    } catch (e) {
+      debugPrint('LLM Chat Error: $e');
+    }
 
     await Future.delayed(const Duration(milliseconds: 250));
     _setCoreBehavior('neural_drift');
+  }
+
+  void _handleAgenticIntervention(Map<String, dynamic> item) {
+    final action = item['action'] as String?;
+    final nodeIdRaw = item['node_id'];
+    final intensity = (item['intensity'] as num?)?.toDouble() ?? 1.0;
+
+    switch (action) {
+      case 'isolate_node':
+        if (nodeIdRaw != null) {
+          final id = int.tryParse(nodeIdRaw.toString());
+          if (id != null) selectNode(id);
+        }
+        break;
+      case 'set_visual_state':
+        final state = item['state'] as String? ?? 'active';
+        _setCoreBehavior(state, intensity: intensity);
+        break;
+      case 'link_nodes':
+        // Future implementation of link logic
+        debugPrint(
+          'LLM Intervention: linking nodes ${item['source_id']} -> ${item['target_id']}',
+        );
+        break;
+    }
   }
 
   // ── Note CRUD ───────────────────────────────────────────────────────────────
@@ -274,19 +430,21 @@ class NeuralineCubit extends Cubit<NeuralineState> {
     final note = _repository.createNote(title: title, contentJson: '');
     debugPrint('createNewNote: id=${note.id}');
 
-    emit(s.copyWith(
-      showEditor:        true,
-      showChat:          false,
-      showWorkflowOverride: false,
-      selectedNodeId:    note.id,
-      activeNoteId:      note.id,
-      activeNoteContent: note.contentJson,
-      activeNoteTitle:   note.title,
-      referenceCount:    note.referencesOut.length,
-      linkCount:         note.referencesIn.length,
-      coreBehavior:      'neural_drift',
-      coreBehaviorIntensity: 1.0,
-    ));
+    emit(
+      s.copyWith(
+        showEditor: true,
+        showChat: false,
+        showWorkflowOverride: false,
+        selectedNodeId: note.id,
+        activeNoteId: note.id,
+        activeNoteContent: note.contentJson,
+        activeNoteTitle: note.title,
+        referenceCount: note.referencesOut.length,
+        linkCount: note.referencesIn.length,
+        coreBehavior: 'neural_drift',
+        coreBehaviorIntensity: 1.0,
+      ),
+    );
     _js('window.neuraline.setCoreState("neural_drift", 1.00)');
 
     _spawnNodeInSphere(note.id);
@@ -302,10 +460,12 @@ class NeuralineCubit extends Cubit<NeuralineState> {
     final s = _active;
     if (s != null && s.activeNoteId == noteId) {
       final note = _repository.getNote(noteId);
-      emit(s.copyWith(
-        activeNoteTitle: note?.title,
-        activeNoteContent: note?.contentJson,
-      ));
+      emit(
+        s.copyWith(
+          activeNoteTitle: note?.title,
+          activeNoteContent: note?.contentJson,
+        ),
+      );
     }
   }
 
@@ -323,15 +483,17 @@ class NeuralineCubit extends Cubit<NeuralineState> {
     final s = _active;
     if (s != null && (s.activeNoteId == noteId || s.selectedNodeId == noteId)) {
       _js('window.neuraline.clearSelectedNode()');
-      emit(s.copyWith(
-        showEditor: false,
-        selectedNodeId: null,
-        activeNoteId: null,
-        activeNoteContent: null,
-        activeNoteTitle: null,
-        referenceCount: 0,
-        linkCount: 0,
-      ));
+      emit(
+        s.copyWith(
+          showEditor: false,
+          selectedNodeId: null,
+          activeNoteId: null,
+          activeNoteContent: null,
+          activeNoteTitle: null,
+          referenceCount: 0,
+          linkCount: 0,
+        ),
+      );
     }
   }
 
@@ -344,17 +506,21 @@ class NeuralineCubit extends Cubit<NeuralineState> {
     final note = _repository.getNote(s.activeNoteId!);
     if (note == null) return;
 
-    if (title != null)       note.title       = title;
+    if (title != null) note.title = title;
     if (contentJson != null) note.contentJson = contentJson;
     note.lastModified = DateTime.now();
     _repository.saveNote(note);
 
-    debugPrint('saveNote: id=${note.id} title="${note.title}" (${note.contentJson.length} chars)');
+    debugPrint(
+      'saveNote: id=${note.id} title="${note.title}" (${note.contentJson.length} chars)',
+    );
 
-    emit(s.copyWith(
-      activeNoteTitle:   title       ?? s.activeNoteTitle,
-      activeNoteContent: contentJson ?? s.activeNoteContent,
-    ));
+    emit(
+      s.copyWith(
+        activeNoteTitle: title ?? s.activeNoteTitle,
+        activeNoteContent: contentJson ?? s.activeNoteContent,
+      ),
+    );
 
     _updateNodeInSphere(note.id);
   }
@@ -376,11 +542,13 @@ class NeuralineCubit extends Cubit<NeuralineState> {
     if (s == null || s.isTraversing) return;
 
     _setCoreBehavior('traversing', intensity: 1.1);
-    emit(s.copyWith(
-      isTraversing: true,
-      coreBehavior: 'traversing',
-      coreBehaviorIntensity: 1.1,
-    ));
+    emit(
+      s.copyWith(
+        isTraversing: true,
+        coreBehavior: 'traversing',
+        coreBehaviorIntensity: 1.1,
+      ),
+    );
 
     // TODO: replace with real findSimilarNotes() call
     final neuralPath = <int>[10, 42, 7];
@@ -396,20 +564,22 @@ class NeuralineCubit extends Cubit<NeuralineState> {
     final current = _active;
     if (current == null) return;
 
-    emit(current.copyWith(
-      isTraversing:   false,
-      selectedNodeId: neuralPath.last,
-      showEditor:     true,
-      coreBehavior:   'neural_drift',
-      coreBehaviorIntensity: 1.0,
-    ));
+    emit(
+      current.copyWith(
+        isTraversing: false,
+        selectedNodeId: neuralPath.last,
+        showEditor: true,
+        coreBehavior: 'neural_drift',
+        coreBehaviorIntensity: 1.0,
+      ),
+    );
   }
 
   // ── Sphere controls (called from Flutter UI buttons) ────────────────────────
 
-  void setFlattened(bool v)    => _js('window.neuraline.setFlattened($v)');
-  void setAutoRotate(bool v)   => _js('window.neuraline.setAutoRotate($v)');
-  void setDim(bool v)          => _js('window.neuraline.setDim($v)');
+  void setFlattened(bool v) => _js('window.neuraline.setFlattened($v)');
+  void setAutoRotate(bool v) => _js('window.neuraline.setAutoRotate($v)');
+  void setDim(bool v) => _js('window.neuraline.setDim($v)');
 
   // ── Private helpers ─────────────────────────────────────────────────────────
 
@@ -455,10 +625,9 @@ class NeuralineCubit extends Cubit<NeuralineState> {
   void _setCoreBehavior(String behavior, {double intensity = 1.0}) {
     final s = _active;
     if (s != null) {
-      emit(s.copyWith(
-        coreBehavior: behavior,
-        coreBehaviorIntensity: intensity,
-      ));
+      emit(
+        s.copyWith(coreBehavior: behavior, coreBehaviorIntensity: intensity),
+      );
     }
     _js(
       'window.neuraline.setCoreState("${behavior}", ${intensity.toStringAsFixed(2)})',
@@ -498,7 +667,9 @@ class NeuralineCubit extends Cubit<NeuralineState> {
   }
 
   void _js(String script) {
-    debugPrint('_js: ${script.length > 80 ? "${script.substring(0, 80)}…" : script}');
+    debugPrint(
+      '_js: ${script.length > 80 ? "${script.substring(0, 80)}…" : script}',
+    );
     sphereKey.currentState?.executeScript(script);
   }
 }

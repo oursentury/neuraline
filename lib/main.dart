@@ -38,7 +38,7 @@ Future<void> main() async {
                 create: (context) => NeuralineCubit(
                   context.read<NoteRepository>(),
                   sphereKey,
-                )..initialize(),
+                )..initialize(context),
               ),
         BlocProvider(create: (context) => SidebarCubit(),),
         BlocProvider(create: (context) => WindowStateCubit(),),
