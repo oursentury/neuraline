@@ -3,9 +3,10 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show rootBundle;
+import 'dart:typed_data';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_gemma/flutter_gemma.dart';
-import 'package:hux/hux.dart';
 import 'package:neuraline/logic/llm_config.dart';
 import 'package:neuraline/core/models/objectbox/repositories/note_repository.dart';
 import 'package:neuraline/widgets/webview.dart';
@@ -66,8 +67,6 @@ class NeuralineActive extends NeuralineState {
     bool? showEditor,
     bool? showChat,
     bool? showWorkflowOverride,
-    // Use a sentinel to allow explicitly nulling these fields.
-    // copyWith(selectedNodeId: null) would be ambiguous otherwise.
     Object? selectedNodeId = _keep,
     bool? isTraversing,
     Object? activeNoteId = _keep,
@@ -120,6 +119,7 @@ const Object _keep = Object();
 class NeuralineCubit extends Cubit<NeuralineState> {
   final NoteRepository _repository;
   final GlobalKey<NeuralineWebViewState> sphereKey;
+  int _llmInitRetries = 0;
 
   NeuralineCubit(this._repository, this.sphereKey)
     : super(const NeuralineIsStarting());
@@ -130,7 +130,6 @@ class NeuralineCubit extends Cubit<NeuralineState> {
   // ── Lifecycle ───────────────────────────────────────────────────────────────
 
   /// Call once from the root widget after BLoC is provided.
-  /// Initial nodes are embedded directly into the WebView HTML before first paint.
   void initialize(BuildContext context) {
     emit(const NeuralineActive());
     _setCoreBehavior('neural_drift');
@@ -140,62 +139,108 @@ class NeuralineCubit extends Cubit<NeuralineState> {
     });
   }
 
+  // ── LLM Initialization ──────────────────────────────────────────────────────
+
   Future<void> _initializeLLM() async {
     try {
       debugPrint('Neuraline: Starting LLM initialization...');
 
-      final hasActive = FlutterGemma.hasActiveModel();
-      if (hasActive) {
-        final activeModel = await FlutterGemma.getActiveModel();
-        debugPrint('Neuraline: Using existing active model');
-        await _setupChat(activeModel);
-        return;
-      }
-
-      debugPrint('Neuraline: Model not installed. Downloading...');
-
+      // Resolve the stable, persistent model path once.
+      // This path lives in the app's support directory — it survives hot
+      // restarts, rebuilds, and OS reboots. Never use the build output
+      // /data/ folder: Flutter can wipe it at any time.
       final modelPath = await LLMConfig.getModelPath();
-      final url = LLMConfig.downloadUrl;
+      debugPrint('Neuraline: Stable model path: $modelPath');
 
+      // Ensure the model file is physically present before touching flutter_gemma.
+      // We check the file directly rather than trusting UnifiedModelManager's
+      // registry, which can report "installed" even after the file is gone.
       final modelFile = File(modelPath);
-      if (!await modelFile.exists()) {
-        await modelFile.parent.create(recursive: true);
-        await FlutterGemma.installModel(
-          modelType: ModelType.gemmaIt,
-        ).fromNetwork(url).withProgress((progress) {
-          debugPrint('LLM Download: $progress%');
-        }).install();
-      }
-
-      await FlutterGemma.installModel(
-        modelType: ModelType.gemmaIt,
-      ).fromFile(modelPath.replaceAll('\\', '/')).install();
-
-      await Future.delayed(const Duration(seconds: 2));
-
-      final installedModel = await FlutterGemma.getActiveModel();
-
-      debugPrint('LLM: After install, getActiveModel = $installedModel');
-      debugPrint('LLM: hasActiveModel = ${FlutterGemma.hasActiveModel()}');
-
-      if (installedModel == null) {
-        debugPrint('LLM: Model install may have failed - trying direct load');
+      if (!modelFile.existsSync()) {
+        debugPrint('Neuraline: Model not found — installing...');
+        await _installModel(modelPath);
       } else {
-        await _setupChat(installedModel);
+        debugPrint('Neuraline: Model already present, skipping install.');
       }
+
+      // Sanity check: bail early with a clear message if install failed.
+      if (!modelFile.existsSync()) {
+        throw Exception('Model installation failed — file missing at: $modelPath');
+      }
+
+      // Register the model file with flutter_gemma. This call is idempotent:
+      // if it is already set as the active model it is a no-op.
+      await FlutterGemma.installModel(modelType: ModelType.gemmaIt)
+          .fromFile(modelPath)
+          .install();
+
+      final model = await FlutterGemma.getActiveModel();
+      if (model == null) {
+        throw Exception('flutter_gemma returned null after successful install.');
+      }
+
+      await _setupChat(model);
     } catch (e) {
       debugPrint('LLM Init Error: $e');
+      if (_llmInitRetries == 0) {
+        _llmInitRetries++;
+        debugPrint('Neuraline: Retrying LLM init in 3 seconds...');
+        Future.delayed(const Duration(seconds: 3), _initializeLLM);
+      } else {
+        debugPrint('Neuraline: LLM init failed after retry. Chat will use fallback.');
+      }
+    }
+  }
+
+  /// Installs the model file to [destPath].
+  /// Tries bundled assets first; falls back to network download.
+  Future<void> _installModel(String destPath) async {
+    // Ensure the parent directory exists.
+    await File(destPath).parent.create(recursive: true);
+
+    // Attempt 1: extract from bundled assets (fast, offline).
+    try {
+      debugPrint('LLM: Attempting asset install...');
+      final ByteData data = await rootBundle
+          .load('assets/models/${LLMConfig.modelFileName}');
+      final Uint8List bytes =
+          data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+      await File(destPath).writeAsBytes(bytes, flush: true);
+      debugPrint('LLM: Asset install succeeded → $destPath');
+      return;
+    } catch (e) {
+      debugPrint('LLM: Asset install failed ($e), falling back to network...');
+    }
+
+    // Attempt 2: network download via flutter_gemma.
+    // The plugin writes the file to its own managed location; afterwards we
+    // verify the registered active model's path matches what we expect.
+    try {
+      debugPrint('LLM: Starting network download...');
+      await FlutterGemma.installModel(modelType: ModelType.gemmaIt)
+          .fromNetwork(LLMConfig.downloadUrl)
+          .withProgress((progress) => debugPrint('LLM Download: $progress%'))
+          .install();
+      debugPrint('LLM: Network download completed.');
+    } catch (e) {
+      debugPrint('LLM: Network install failed: $e');
+      rethrow;
     }
   }
 
   Future<void> _setupChat(InferenceModel model) async {
     try {
+      // Gemma 4 E2B supports: thinking ✅  function calling ✅  vision ✅
+      // Vision and audio are disabled here because the desktop engine is
+      // currently initialised without those backends (enableVision: false,
+      // enableAudio: false in flutter_gemma's LiteRT init). Enable them in
+      // the engine config first, then flip these flags to true.
       _llmChat = await model.createChat(
         isThinking: true,
-        temperature: .8,
+        temperature: 0.8,
         supportsFunctionCalls: true,
-        supportAudio: true,
-        supportImage: true,
+        supportImage: false,
+        supportAudio: false,
       );
       await _llmChat!.addQueryChunk(
         Message.systemInfo(text: LLMConfig.systemInstruction),
@@ -209,8 +254,6 @@ class NeuralineCubit extends Cubit<NeuralineState> {
 
   // ── Note selection ──────────────────────────────────────────────────────────
 
-  /// Selects a node by its ObjectBox id: lights it up in the sphere
-  /// and loads the note content into the editor.
   void selectNode(int id) {
     final s = _active;
     if (s == null) return;
@@ -225,7 +268,6 @@ class NeuralineCubit extends Cubit<NeuralineState> {
       'selectNode: $id "${note.title}" (${note.contentJson.length} chars)',
     );
 
-    // Tell the sphere to keep this node lit while the editor is open.
     _js('window.neuraline.selectNode("$id")');
 
     emit(
@@ -243,7 +285,6 @@ class NeuralineCubit extends Cubit<NeuralineState> {
     );
   }
 
-  /// Closes the editor and returns the sphere to its idle state.
   void closeEditor() {
     final s = _active;
     if (s == null) return;
@@ -329,7 +370,6 @@ class NeuralineCubit extends Cubit<NeuralineState> {
     _setCoreBehavior('neural_fire', intensity: 1.15);
 
     if (!_llmReady || _llmChat == null) {
-      // Fallback if LLM isn't ready
       final fallback = _buildCoreReply(
         input: trimmed,
         workflowOverride: s.workflowOverride,
@@ -354,7 +394,6 @@ class NeuralineCubit extends Cubit<NeuralineState> {
           ? response.token
           : response.toString();
 
-      // Parse the JSON intervention
       try {
         final Map<String, dynamic> data = jsonDecode(responseText);
         final String message = data['message'] ?? '...';
@@ -369,14 +408,13 @@ class NeuralineCubit extends Cubit<NeuralineState> {
           ),
         );
 
-        // Process interventions
         if (interventions != null) {
-          for (var item in interventions) {
-            _handleAgenticIntervention(item);
+          for (final item in interventions) {
+            _handleAgenticIntervention(item as Map<String, dynamic>);
           }
         }
-      } catch (e) {
-        // If not valid JSON, just show the response
+      } catch (_) {
+        // Model returned non-JSON — surface it as-is.
         emit(
           _active!.copyWith(
             chatMessages: [
@@ -405,24 +443,18 @@ class NeuralineCubit extends Cubit<NeuralineState> {
           final id = int.tryParse(nodeIdRaw.toString());
           if (id != null) selectNode(id);
         }
-        break;
       case 'set_visual_state':
         final state = item['state'] as String? ?? 'active';
         _setCoreBehavior(state, intensity: intensity);
-        break;
       case 'link_nodes':
-        // Future implementation of link logic
         debugPrint(
           'LLM Intervention: linking nodes ${item['source_id']} -> ${item['target_id']}',
         );
-        break;
     }
   }
 
   // ── Note CRUD ───────────────────────────────────────────────────────────────
 
-  /// Creates a blank note, opens it in the editor, and adds its node
-  /// to the sphere immediately.
   void createNewNote({String title = 'Untitled'}) {
     final s = _active;
     if (s == null) return;
@@ -497,8 +529,6 @@ class NeuralineCubit extends Cubit<NeuralineState> {
     }
   }
 
-  /// Saves the active note's title and/or content.
-  /// Debouncing (e.g. for autosave) should be done at the call site.
   void saveNote({String? title, String? contentJson}) {
     final s = _active;
     if (s == null || s.activeNoteId == null) return;
@@ -525,7 +555,6 @@ class NeuralineCubit extends Cubit<NeuralineState> {
     _updateNodeInSphere(note.id);
   }
 
-  /// Convenience: update only the content (for live autosave from editor).
   void updateActiveNoteContent(String contentJson) {
     final s = _active;
     if (s == null || s.activeNoteId == null) return;
@@ -535,8 +564,6 @@ class NeuralineCubit extends Cubit<NeuralineState> {
 
   // ── LLM / AI traversal ─────────────────────────────────────────────────────
 
-  /// Runs the "Neural Path" AI search:
-  /// heats up the traversed nodes, then settles on the best match.
   Future<void> aiSearchTraverse(String userQuery) async {
     final s = _active;
     if (s == null || s.isTraversing) return;
@@ -560,7 +587,6 @@ class NeuralineCubit extends Cubit<NeuralineState> {
     _js('window.neuraline.focusNode("${neuralPath.last}")');
     _js('window.neuraline.setTraversed([])');
 
-    // Re-read state in case it changed during the await.
     final current = _active;
     if (current == null) return;
 
@@ -575,7 +601,7 @@ class NeuralineCubit extends Cubit<NeuralineState> {
     );
   }
 
-  // ── Sphere controls (called from Flutter UI buttons) ────────────────────────
+  // ── Sphere controls ─────────────────────────────────────────────────────────
 
   void setFlattened(bool v) => _js('window.neuraline.setFlattened($v)');
   void setAutoRotate(bool v) => _js('window.neuraline.setAutoRotate($v)');
@@ -630,7 +656,7 @@ class NeuralineCubit extends Cubit<NeuralineState> {
       );
     }
     _js(
-      'window.neuraline.setCoreState("${behavior}", ${intensity.toStringAsFixed(2)})',
+      'window.neuraline.setCoreState("$behavior", ${intensity.toStringAsFixed(2)})',
     );
   }
 
@@ -660,7 +686,7 @@ class NeuralineCubit extends Cubit<NeuralineState> {
         : 'Workflow override active: "$workflowText". ';
 
     if (actionIntent != null) {
-      return '${overrideLead}I detected an agentic intent for `$actionIntent`. MediaPipe tool execution is not wired yet, but this chat panel and the Three.js core-state bridge are ready for that next step. For now, I can keep the request in context and shape future responses around it.';
+      return '${overrideLead}I detected an agentic intent for `$actionIntent`. MediaPipe tool execution is not wired yet, but this chat panel and the Three.js core-state bridge are ready for that next step.';
     }
 
     return '${overrideLead}I heard: "$input". The core chat panel is now wired into Neuraline, and this is where local MediaPipe streaming plus ObjectBox-backed actions will surface next.';

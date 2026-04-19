@@ -1,31 +1,16 @@
-import 'dart:io';
-import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 class LLMConfig {
   static const String modelId = 'litert-community/gemma-4-E2B-it-litert-lm';
   static const String modelFileName = 'gemma-4-E2B-it.litertlm';
 
+  /// Returns the stable, persistent directory where the model lives.
+  /// Uses getApplicationSupportDirectory() on all builds — this path
+  /// survives hot restarts, rebuilds, and reboots (unlike the build
+  /// output /data/ folder, which Flutter can wipe at any time).
   static Future<String> getInstallDirectory() async {
-    String path;
-    if (kDebugMode) {
-      // Resolve the absolute path to the project root in Dev mode
-      path = '${Directory.current.path}/assets/models';
-    } else {
-      final directory = await getApplicationSupportDirectory();
-      path = '${directory.path}/models';
-    }
-
-    // Ensure forward slashes for cross-platform engine consistency
-    return path.replaceAll('\\', '/');
-  }
-
-  /// Formats a path into the Unix-style standard required by the native LiteRT engine on Windows.
-  static String formatForGemma(String path) {
-    if (Platform.isWindows && !path.startsWith('/')) {
-      return '/$path';
-    }
-    return path;
+    final directory = await getApplicationSupportDirectory();
+    return '${directory.path}/models'.replaceAll(r'\', '/');
   }
 
   static Future<String> getModelPath() async {
