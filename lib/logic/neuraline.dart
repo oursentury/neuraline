@@ -1,10 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show rootBundle;
-import 'dart:typed_data';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_gemma/flutter_gemma.dart';
 import 'package:neuraline/logic/llm_config.dart';
@@ -145,38 +142,42 @@ class NeuralineCubit extends Cubit<NeuralineState> {
     try {
       debugPrint('Neuraline: Starting LLM initialization...');
 
-      // Resolve the stable, persistent model path once.
-      // This path lives in the app's support directory — it survives hot
-      // restarts, rebuilds, and OS reboots. Never use the build output
-      // /data/ folder: Flutter can wipe it at any time.
-      final modelPath = await LLMConfig.getModelPath();
-      debugPrint('Neuraline: Stable model path: $modelPath');
+      // flutter_gemma manages the model file location itself. We do NOT
+      // maintain a parallel custom file path — doing so breaks the network
+      // install flow because fromNetwork().install() writes to flutter_gemma's
+      // own AppData directory, not a path we control.
+      //
+      // Strategy:
+      //   1. If registry says a model is active, try getActiveModel().
+      //      If that throws "no longer installed", the registry is stale
+      //      (file was deleted or never fully downloaded). Clear it.
+      //   2. If no valid model, run the network download.
+      //   3. Get the active model and set up chat.
 
-      // Ensure the model file is physically present before touching flutter_gemma.
-      // We check the file directly rather than trusting UnifiedModelManager's
-      // registry, which can report "installed" even after the file is gone.
-      final modelFile = File(modelPath);
-      if (!modelFile.existsSync()) {
-        debugPrint('Neuraline: Model not found — installing...');
-        await _installModel(modelPath);
-      } else {
-        debugPrint('Neuraline: Model already present, skipping install.');
+      InferenceModel? model;
+
+      if (FlutterGemma.hasActiveModel()) {
+        debugPrint('Neuraline: Registry reports model present — verifying...');
+        try {
+          model = await FlutterGemma.getActiveModel();
+          debugPrint('Neuraline: Existing model verified.');
+        } catch (e) {
+          // Stale registry: SharedPreferences still has the entry but the
+          // file is gone. Clear it so the next install does a real download.
+          debugPrint('Neuraline: Stale registry ($e). Clearing and reinstalling...');
+          await _clearModelRegistry();
+          model = null;
+        }
       }
 
-      // Sanity check: bail early with a clear message if install failed.
-      if (!modelFile.existsSync()) {
-        throw Exception('Model installation failed — file missing at: $modelPath');
-      }
-
-      // Register the model file with flutter_gemma. This call is idempotent:
-      // if it is already set as the active model it is a no-op.
-      await FlutterGemma.installModel(modelType: ModelType.gemmaIt)
-          .fromFile(modelPath)
-          .install();
-
-      final model = await FlutterGemma.getActiveModel();
       if (model == null) {
-        throw Exception('flutter_gemma returned null after successful install.');
+        debugPrint('Neuraline: No valid model — starting network install...');
+        await _downloadModel();
+        model = await FlutterGemma.getActiveModel();
+      }
+
+      if (model == null) {
+        throw Exception('getActiveModel() returned null after successful install.');
       }
 
       await _setupChat(model);
@@ -192,39 +193,33 @@ class NeuralineCubit extends Cubit<NeuralineState> {
     }
   }
 
-  /// Installs the model file to [destPath].
-  /// Tries bundled assets first; falls back to network download.
-  Future<void> _installModel(String destPath) async {
-    // Ensure the parent directory exists.
-    await File(destPath).parent.create(recursive: true);
-
-    // Attempt 1: extract from bundled assets (fast, offline).
+  /// Downloads the model from HuggingFace via flutter_gemma, which handles
+  /// chunked transfer, retry logic, and writes to its own managed AppData path.
+  Future<void> _downloadModel() async {
     try {
-      debugPrint('LLM: Attempting asset install...');
-      final ByteData data = await rootBundle
-          .load('assets/models/${LLMConfig.modelFileName}');
-      final Uint8List bytes =
-          data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
-      await File(destPath).writeAsBytes(bytes, flush: true);
-      debugPrint('LLM: Asset install succeeded → $destPath');
-      return;
-    } catch (e) {
-      debugPrint('LLM: Asset install failed ($e), falling back to network...');
-    }
-
-    // Attempt 2: network download via flutter_gemma.
-    // The plugin writes the file to its own managed location; afterwards we
-    // verify the registered active model's path matches what we expect.
-    try {
-      debugPrint('LLM: Starting network download...');
       await FlutterGemma.installModel(modelType: ModelType.gemmaIt)
           .fromNetwork(LLMConfig.downloadUrl)
-          .withProgress((progress) => debugPrint('LLM Download: $progress%'))
+          .withProgress((p) => debugPrint('LLM Download: $p%'))
           .install();
-      debugPrint('LLM: Network download completed.');
+      debugPrint('LLM: Download complete.');
     } catch (e) {
-      debugPrint('LLM: Network install failed: $e');
+      debugPrint('LLM: Download failed: $e');
       rethrow;
+    }
+  }
+
+  /// Clears flutter_gemma's SharedPreferences registry entry for the model.
+  /// Required when the registry claims a model is installed but the file is
+  /// missing — otherwise fromNetwork().install() silently skips the download.
+  Future<void> _clearModelRegistry() async {
+    try {
+      await FlutterGemma.uninstallModel(LLMConfig.modelFileName);
+      debugPrint('LLM: Registry entry cleared.');
+    } catch (e) {
+      // If uninstallModel is unavailable in this version, the user can
+      // manually delete their app SharedPreferences file to reset the registry:
+      // C:\Users\<user>\AppData\Roaming\com.seiza\neuraline\shared_preferences.json
+      debugPrint('LLM: uninstallModel not available ($e). Manual registry clear may be needed.');
     }
   }
 
