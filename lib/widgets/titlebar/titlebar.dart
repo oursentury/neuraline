@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:hux/hux.dart';
+import 'package:neuraline/logic/neuraline.dart';
 import 'package:neuraline/widgets/titlebar/logic/window_state.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -95,13 +96,19 @@ class _DashTitlebarState extends State<TitleBar> {
                       final statusMessage = ValueNotifier<String>(
                         'Detaching instance...',
                       );
-
                       context.showHuxSnackbar(message: statusMessage.value);
 
                       await Future.delayed(const Duration(seconds: 1));
+                      statusMessage.value = 'Compressing session data...';
+                      context.mounted ? context.showHuxSnackbar(message: statusMessage.value, duration: const Duration(seconds: 6000)) : null;
+                      context.mounted ? await context.read<NeuralineCubit>().close() : null;
+
+                      await Future.delayed(const Duration(seconds: 1));
                       statusMessage.value = 'Shutting Engine down...';
+                      context.mounted ? context.showHuxSnackbar(message: statusMessage.value, duration: const Duration(seconds: 5)) : null;
 
                       await Future.delayed(const Duration(seconds: 2));
+
                       await windowManager.close();
                     } catch (e) {
                       debugPrint(e.toString());

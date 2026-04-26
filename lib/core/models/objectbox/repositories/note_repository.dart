@@ -26,6 +26,16 @@ class NoteRepository {
     return note;
   }
 
+  List<NeuralineNote> getAllNotes() {
+    final query = _noteBox
+        .query()
+        .order(NeuralineNote_.lastModified, flags: Order.descending)
+        .build();
+    final notes = query.find();
+    query.close();
+    return notes;
+  }
+
   bool trashNote(int id) {
     final note = _noteBox.get(id);
     if (note == null) return false;

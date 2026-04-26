@@ -1,0 +1,1 @@
+{"timestamp":"2026-04-26T16:03:21.921565","summary":"Error: Unable to obtain response from server (HTTP 400). Details: {\"error\":{\"code\":400,\"message\":\"request (1479 tokens) exceeds the available context size (1024 tokens), try increasing it\",\"type\":\"exceed_context_size_error\",\"n_prompt_tokens\":1479,\"n_ctx\":1024}}"}

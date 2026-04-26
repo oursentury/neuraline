@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:hux/hux.dart';
@@ -7,12 +8,14 @@ import 'package:neuraline/core/models/note.dart';
 import 'package:neuraline/core/models/objectbox/repositories/note_repository.dart';
 import 'package:neuraline/logic/neuraline.dart';
 import 'package:neuraline/logic/notelist.dart';
+import 'package:neuraline/markdown/markdown_text.dart';
 import 'package:neuraline/theming/colors.dart';
 import 'package:neuraline/widgets/sidebar/sidebar.dart';
 import 'package:neuraline/widgets/titlebar/logic/window_state.dart';
 import 'package:neuraline/widgets/titlebar/titlebar.dart';
 import 'package:neuraline/widgets/webview.dart';
 import 'package:sdga_icons/sdga_icons.dart';
+import 'package:neuraline/logic/neuraline_llama_runtime.dart';
 
 final GlobalKey<NeuralineWebViewState> sphereKey = GlobalKey();
 
@@ -28,11 +31,38 @@ class _HomePageState extends State<HomePage> {
   int _charCount = 0;
   int? _footerNoteId;
   final TextEditingController _titleController = TextEditingController();
+  bool _showInitializeButton = false;
+  late final StreamSubscription _statusSub;
+  // Thinking panel removed
+  final statusMessage = ValueNotifier<String>('');
 
   @override
   void dispose() {
     _titleController.dispose();
+    _statusSub.cancel();
+    statusMessage.dispose();
     super.dispose();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+      // Subscribe to Neuraline's global status stream for progress updates
+    _statusSub = NeuralineLlamaRuntime.globalStatusStream.listen((snap) {
+      final msg = snap.message ?? '';
+      if (msg.isNotEmpty) {
+        statusMessage.value = msg;
+        // Schedule snackbar after frame to ensure context is valid
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          context.showHuxSnackbar(message: statusMessage.value);
+        });
+      }
+      // Update UI button visibility based on not-found message
+      setState(() {
+        _showInitializeButton = (snap.message ?? '').toLowerCase().contains('not found');
+      });
+    });
+    // Thinking stream removed
   }
 
   void _updateTitleController(String? newTitle) {
@@ -73,10 +103,29 @@ class _HomePageState extends State<HomePage> {
             _updateTitleController(activeState.activeNoteTitle);
           }
 
-          return LayoutBuilder(
-            builder: (context, constraints) {
-              return Stack(
-                children: [
+    return LayoutBuilder(
+        builder: (context, constraints) {
+          return Stack(
+            children: [
+              // On-demand Initialize Core button (visible when core is not found)
+              Positioned(
+                top: 8,
+                left: 8,
+                right: 8,
+                child: Visibility(
+                  visible: _showInitializeButton,
+                  child: ElevatedButton.icon(
+                    onPressed: () {
+                      // Trigger on-demand initialization
+                      NeuralineLlamaRuntime.instance.downloadModel(onProgress: (snap) {
+                        // Progress updates will flow through the statusStream and snackbars
+                      });
+                    },
+                    icon: Icon(Icons.download),
+                    label: Text('Initialize Core'),
+                  ),
+                ),
+              ),
                   // LAYER 1: MAIN CONTENT AREA
                   Positioned.fill(
                     child: Row(
@@ -324,9 +373,20 @@ class _HomePageState extends State<HomePage> {
                                       showWorkflowOverride:
                                           activeState.showWorkflowOverride,
                                       coreBehavior: activeState.coreBehavior,
+                                      isCoreReady: activeState.isCoreReady,
+                                      isCoreDownloading:
+                                          activeState.isCoreDownloading,
+                                      coreDownloadProgress:
+                                          activeState.coreDownloadProgress,
+                                      coreStatusMessage:
+                                          activeState.coreStatusMessage,
+                                      isGenerating: activeState.isGenerating,
                                       onClose: () => context
                                           .read<NeuralineCubit>()
                                           .closeChat(),
+                                      onRetryCoreDownload: () => context
+                                          .read<NeuralineCubit>()
+                                          .retryCoreDownload(),
                                       onSend: (value) => context
                                           .read<NeuralineCubit>()
                                           .sendChatMessage(value),
@@ -399,15 +459,112 @@ class _HomePageState extends State<HomePage> {
                             context: context,
                             notes: notes,
                           ),
-                        );
-                      },
+                    );
+                  },
+                ),
+              ),
+                  if (!activeState.isCoreReady || activeState.isCoreDownloading)
+                    Positioned(
+                      right: 18,
+                      bottom: 18,
+                      child: IgnorePointer(
+                        ignoring: true,
+                        child: _CoreStatusBadge(
+                          message: activeState.coreStatusMessage,
+                          isDownloading: activeState.isCoreDownloading,
+                          progress: activeState.coreDownloadProgress,
+                        ),
+                      ),
                     ),
-                  ),
                 ],
               );
             },
           );
         },
+      ),
+    );
+  }
+}
+
+class _CoreStatusBadge extends StatelessWidget {
+  final String message;
+  final bool isDownloading;
+  final double progress;
+
+  const _CoreStatusBadge({
+    required this.message,
+    required this.isDownloading,
+    required this.progress,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 280,
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: BoxDecoration(
+        color: const Color(0xE60D131D),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: const Color(0x665B8EFF),
+          width: 0.8,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 9,
+                height: 9,
+                decoration: BoxDecoration(
+                  color: isDownloading
+                      ? const Color(0xFF5B8EFF)
+                      : const Color(0xFFFFD166),
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Text(
+                isDownloading
+                    ? 'Neuraline Core Download'
+                    : 'Neuraline Core Setup',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            message,
+            style: const TextStyle(
+              color: Colors.white70,
+              fontSize: 12,
+              height: 1.35,
+            ),
+          ),
+          if (isDownloading) ...[
+            const SizedBox(height: 10),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(999),
+              child: LinearProgressIndicator(
+                minHeight: 6,
+                value: progress > 0
+                    ? progress.clamp(0.0, 1.0).toDouble()
+                    : null,
+                backgroundColor: Colors.white10,
+                valueColor: const AlwaysStoppedAnimation<Color>(
+                  Color(0xFF5B8EFF),
+                ),
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -426,7 +583,7 @@ List<SidebarGroup> getSidebarGroups({
           guard: () => true,
           subItems: [
             SidebarItemData(
-              label: 'Whisper to Core',
+              label: 'Whisperer',
               onPressed: () {
                 context.read<NeuralineCubit>().openChat();
               },
@@ -434,7 +591,7 @@ List<SidebarGroup> getSidebarGroups({
               guard: () => true,
             ),
             SidebarItemData(
-              label: 'Advanced Search',
+              label: 'Cognitive Search',
               onPressed: () {},
               icon: SDGAIconsBulk.aiSearch,
               guard: () => true,

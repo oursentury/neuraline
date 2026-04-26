@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:flutter_gemma/core/api/flutter_gemma.dart';
 import 'package:neuraline/core/home.dart';
 import 'package:neuraline/core/models/objectbox/boxstore.dart';
 import 'package:neuraline/core/models/objectbox/repositories/note_repository.dart';
@@ -16,7 +15,6 @@ late ObjectBoxStore objectbox;
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   objectbox = await ObjectBoxStore.init();
-  await FlutterGemma.initialize();
   await windowManager.ensureInitialized();
   const windowOptions = WindowOptions(
     size: Size(1400, 800),
@@ -46,7 +44,7 @@ Future<void> main() async {
         BlocProvider(create: (context) => WindowStateCubit(),),
         BlocProvider(create: (context) => NoteListCubit(context.read<NoteRepository>())),
       ],
-      child: NeuralineApp(),
+child: NeuralineApp(),
     ),
   );
 }

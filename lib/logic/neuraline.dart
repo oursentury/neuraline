@@ -1,11 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:flutter_gemma/flutter_gemma.dart';
-import 'package:neuraline/logic/llm_config.dart';
+import 'package:neuraline/core/models/note.dart';
 import 'package:neuraline/core/models/objectbox/repositories/note_repository.dart';
+import 'package:neuraline/logic/llm_config.dart';
+import 'package:neuraline/logic/neuraline_core_service.dart';
+import 'package:neuraline/logic/neuraline_runtime.dart';
 import 'package:neuraline/widgets/webview.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -24,8 +27,54 @@ class NeuralineChatMessage {
   const NeuralineChatMessage({required this.role, required this.text});
 }
 
+class _CoreActionOutcome {
+  final bool executed;
+  final String userFacingSummary;
+  final String llmContext;
+
+  const _CoreActionOutcome({
+    required this.executed,
+    required this.userFacingSummary,
+    required this.llmContext,
+  });
+}
+
 class NeuralineIsStarting extends NeuralineState {
   const NeuralineIsStarting() : super(showEditor: false);
+}
+
+class NeuralineCall {
+  final String fn;
+  final Map<String, dynamic> args;
+  const NeuralineCall({required this.fn, required this.args});
+}
+
+class NeuralineResponseParser {
+  static final _callPattern = RegExp(
+    r'<neura:call>(.*?)</neura:call>',
+    dotAll: true,
+  );
+
+  static String extractDisplayText(String raw) {
+    return raw.replaceAll(_callPattern, '').trim();
+  }
+
+  static List<NeuralineCall> extractCalls(String raw) {
+    final calls = <NeuralineCall>[];
+    for (final match in _callPattern.allMatches(raw)) {
+      final json = match.group(1)?.trim();
+      if (json == null) continue;
+      try {
+        final decoded = jsonDecode(json) as Map<String, dynamic>;
+        final fn = decoded['fn'] as String?;
+        final args = decoded['args'] as Map<String, dynamic>? ?? {};
+        if (fn != null) calls.add(NeuralineCall(fn: fn, args: args));
+      } catch (_) {
+        // Malformed call — skip silently
+      }
+    }
+    return calls;
+  }
 }
 
 class NeuralineActive extends NeuralineState {
@@ -41,7 +90,13 @@ class NeuralineActive extends NeuralineState {
   final String workflowOverride;
   final String coreBehavior;
   final double coreBehaviorIntensity;
+  final bool isCoreReady;
+  final bool isCoreDownloading;
+  final double coreDownloadProgress;
+  final String coreStatusMessage;
+  final String? coreModelPath;
   final List<NeuralineChatMessage> chatMessages;
+  final bool isGenerating;
 
   const NeuralineActive({
     super.showEditor,
@@ -57,7 +112,13 @@ class NeuralineActive extends NeuralineState {
     this.workflowOverride = '',
     this.coreBehavior = 'neural_drift',
     this.coreBehaviorIntensity = 1.0,
+    this.isCoreReady = false,
+    this.isCoreDownloading = false,
+    this.coreDownloadProgress = 0,
+    this.coreStatusMessage = 'Checking Neuraline Core...',
+    this.coreModelPath,
     this.chatMessages = const [],
+    this.isGenerating = false,
   });
 
   NeuralineActive copyWith({
@@ -74,7 +135,13 @@ class NeuralineActive extends NeuralineState {
     String? workflowOverride,
     String? coreBehavior,
     double? coreBehaviorIntensity,
+    bool? isCoreReady,
+    bool? isCoreDownloading,
+    double? coreDownloadProgress,
+    String? coreStatusMessage,
+    Object? coreModelPath = _keep,
     List<NeuralineChatMessage>? chatMessages,
+    bool? isGenerating,
   }) {
     return NeuralineActive(
       showEditor: showEditor ?? this.showEditor,
@@ -101,7 +168,16 @@ class NeuralineActive extends NeuralineState {
       coreBehavior: coreBehavior ?? this.coreBehavior,
       coreBehaviorIntensity:
           coreBehaviorIntensity ?? this.coreBehaviorIntensity,
+      isCoreReady: isCoreReady ?? this.isCoreReady,
+      isCoreDownloading: isCoreDownloading ?? this.isCoreDownloading,
+      coreDownloadProgress:
+          coreDownloadProgress ?? this.coreDownloadProgress,
+      coreStatusMessage: coreStatusMessage ?? this.coreStatusMessage,
+      coreModelPath: coreModelPath == _keep
+          ? this.coreModelPath
+          : coreModelPath as String?,
       chatMessages: chatMessages ?? this.chatMessages,
+      isGenerating: isGenerating ?? this.isGenerating,
     );
   }
 }
@@ -116,13 +192,10 @@ const Object _keep = Object();
 class NeuralineCubit extends Cubit<NeuralineState> {
   final NoteRepository _repository;
   final GlobalKey<NeuralineWebViewState> sphereKey;
-  int _llmInitRetries = 0;
+  final NeuralineCoreService _coreService = NeuralineCoreService();
 
   NeuralineCubit(this._repository, this.sphereKey)
     : super(const NeuralineIsStarting());
-
-  InferenceChat? _llmChat;
-  bool _llmReady = false;
 
   // ── Lifecycle ───────────────────────────────────────────────────────────────
 
@@ -130,121 +203,82 @@ class NeuralineCubit extends Cubit<NeuralineState> {
   void initialize(BuildContext context) {
     emit(const NeuralineActive());
     _setCoreBehavior('neural_drift');
-
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _initializeLLM();
-    });
+    unawaited(_bootstrapCore());
   }
 
-  // ── LLM Initialization ──────────────────────────────────────────────────────
+  Future<void> _bootstrapCore() async {
+    final s = _active;
+    if (s == null) return;
 
-  Future<void> _initializeLLM() async {
-    try {
-      debugPrint('Neuraline: Starting LLM initialization...');
+    emit(
+      s.copyWith(
+        coreStatusMessage: 'Initializing Neuraline Core...',
+        isCoreDownloading: false,
+        coreDownloadProgress: 0,
+      ),
+    );
 
-      // flutter_gemma manages the model file location itself. We do NOT
-      // maintain a parallel custom file path — doing so breaks the network
-      // install flow because fromNetwork().install() writes to flutter_gemma's
-      // own AppData directory, not a path we control.
-      //
-      // Strategy:
-      //   1. If registry says a model is active, try getActiveModel().
-      //      If that throws "no longer installed", the registry is stale
-      //      (file was deleted or never fully downloaded). Clear it.
-      //   2. If no valid model, run the network download.
-      //   3. Get the active model and set up chat.
+    final snapshot = await _coreService.bootstrap();
+    final current = _active;
+    if (current == null) return;
 
-      InferenceModel? model;
+    emit(
+      current.copyWith(
+        isCoreReady: snapshot.isReady,
+        isCoreDownloading:
+            snapshot.status == NeuralineCoreStatus.downloading,
+        coreDownloadProgress: snapshot.progress,
+        coreStatusMessage: snapshot.message,
+        coreModelPath: snapshot.modelPath,
+      ),
+    );
 
-      if (FlutterGemma.hasActiveModel()) {
-        debugPrint('Neuraline: Registry reports model present — verifying...');
-        try {
-          model = await FlutterGemma.getActiveModel();
-          debugPrint('Neuraline: Existing model verified.');
-        } catch (e) {
-          // Stale registry: SharedPreferences still has the entry but the
-          // file is gone. Clear it so the next install does a real download.
-          debugPrint('Neuraline: Stale registry ($e). Clearing and reinstalling...');
-          await _clearModelRegistry();
-          model = null;
-        }
-      }
-
-      if (model == null) {
-        debugPrint('Neuraline: No valid model — starting network install...');
-        await _downloadModel();
-        model = await FlutterGemma.getActiveModel();
-      }
-
-      if (model == null) {
-        throw Exception('getActiveModel() returned null after successful install.');
-      }
-
-      await _setupChat(model);
-    } catch (e) {
-      debugPrint('LLM Init Error: $e');
-      if (_llmInitRetries == 0) {
-        _llmInitRetries++;
-        debugPrint('Neuraline: Retrying LLM init in 3 seconds...');
-        Future.delayed(const Duration(seconds: 3), _initializeLLM);
-      } else {
-        debugPrint('Neuraline: LLM init failed after retry. Chat will use fallback.');
-      }
+    if (snapshot.status == NeuralineCoreStatus.downloadRequired) {
+      unawaited(_ensureCoreDownloaded());
     }
   }
 
-  /// Downloads the model from HuggingFace via flutter_gemma, which handles
-  /// chunked transfer, retry logic, and writes to its own managed AppData path.
-  Future<void> _downloadModel() async {
-    try {
-      await FlutterGemma.installModel(modelType: ModelType.gemmaIt)
-          .fromNetwork(LLMConfig.downloadUrl)
-          .withProgress((p) => debugPrint('LLM Download: $p%'))
-          .install();
-      debugPrint('LLM: Download complete.');
-    } catch (e) {
-      debugPrint('LLM: Download failed: $e');
-      rethrow;
-    }
-  }
+  Future<void> _ensureCoreDownloaded() async {
+    final s = _active;
+    if (s == null || s.isCoreReady || s.isCoreDownloading) return;
 
-  /// Clears flutter_gemma's SharedPreferences registry entry for the model.
-  /// Required when the registry claims a model is installed but the file is
-  /// missing — otherwise fromNetwork().install() silently skips the download.
-  Future<void> _clearModelRegistry() async {
-    try {
-      await FlutterGemma.uninstallModel(LLMConfig.modelFileName);
-      debugPrint('LLM: Registry entry cleared.');
-    } catch (e) {
-      // If uninstallModel is unavailable in this version, the user can
-      // manually delete their app SharedPreferences file to reset the registry:
-      // C:\Users\<user>\AppData\Roaming\com.seiza\neuraline\shared_preferences.json
-      debugPrint('LLM: uninstallModel not available ($e). Manual registry clear may be needed.');
-    }
-  }
+    emit(
+      s.copyWith(
+        isCoreDownloading: true,
+        coreDownloadProgress: 0,
+        coreStatusMessage:
+            'Downloading ${LLMConfig.modelDisplayName} on first launch...',
+      ),
+    );
 
-  Future<void> _setupChat(InferenceModel model) async {
-    try {
-      // Gemma 4 E2B supports: thinking ✅  function calling ✅  vision ✅
-      // Vision and audio are disabled here because the desktop engine is
-      // currently initialised without those backends (enableVision: false,
-      // enableAudio: false in flutter_gemma's LiteRT init). Enable them in
-      // the engine config first, then flip these flags to true.
-      _llmChat = await model.createChat(
-        isThinking: true,
-        temperature: 0.8,
-        supportsFunctionCalls: true,
-        supportImage: false,
-        supportAudio: false,
-      );
-      await _llmChat!.addQueryChunk(
-        Message.systemInfo(text: LLMConfig.systemInstruction),
-      );
-      _llmReady = true;
-      debugPrint('LLM: Neuraline Governor personality loaded.');
-    } catch (e) {
-      debugPrint('LLM Setup Error: $e');
-    }
+    final snapshot = await _coreService.downloadModel(
+      onProgress: (progress) {
+        final current = _active;
+        if (current == null) return;
+        emit(
+          current.copyWith(
+            isCoreReady: progress.isReady,
+            isCoreDownloading:
+                progress.status == NeuralineCoreStatus.downloading,
+            coreDownloadProgress: progress.progress,
+            coreStatusMessage: progress.message,
+            coreModelPath: progress.modelPath,
+          ),
+        );
+      },
+    );
+
+    final current = _active;
+    if (current == null) return;
+    emit(
+      current.copyWith(
+        isCoreReady: snapshot.isReady,
+        isCoreDownloading: false,
+        coreDownloadProgress: snapshot.progress,
+        coreStatusMessage: snapshot.message,
+        coreModelPath: snapshot.modelPath,
+      ),
+    );
   }
 
   // ── Note selection ──────────────────────────────────────────────────────────
@@ -300,11 +334,11 @@ class NeuralineCubit extends Cubit<NeuralineState> {
     if (s == null) return;
 
     final seededMessages = s.chatMessages.isEmpty
-        ? const [
+        ? [
             NeuralineChatMessage(
               role: 'assistant',
               text:
-                  'Neuraline Core is awake. Whisper a task, a note idea, or a memory to search.',
+                  'Neuraline Core is awake. ${s.coreStatusMessage} I can create notes, focus nodes, trash the current note, and search your local memory graph.',
             ),
           ]
         : s.chatMessages;
@@ -345,14 +379,32 @@ class NeuralineCubit extends Cubit<NeuralineState> {
     emit(s.copyWith(workflowOverride: value));
   }
 
+  void retryCoreDownload() {
+    unawaited(_ensureCoreDownloaded());
+  }
+
   Future<void> sendChatMessage(String input) async {
     final s = _active;
+    if (s == null) return;
+    
+    // Prevent overlapping queries
+    if (s.isGenerating) return;
+
     final trimmed = input.trim();
-    if (s == null || trimmed.isEmpty) return;
+    if (trimmed.isEmpty) return;
+    
+    final actionIntent = _inferCoreAction(trimmed);
+    final actionOutcome = actionIntent == null
+        ? null
+        : await _performCoreAction(
+            input: trimmed,
+            actionIntent: actionIntent,
+          );
 
     final withUserMessage = [
       ...s.chatMessages,
       NeuralineChatMessage(role: 'user', text: trimmed),
+      const NeuralineChatMessage(role: 'assistant', text: ''),
     ];
 
     emit(
@@ -360,92 +412,120 @@ class NeuralineCubit extends Cubit<NeuralineState> {
         showChat: true,
         showEditor: false,
         chatMessages: withUserMessage,
+        isGenerating: true,
       ),
     );
-    _setCoreBehavior('neural_fire', intensity: 1.15);
+    _setCoreBehavior(
+      actionIntent == null ? 'neural_fire' : 'neural_sync',
+      intensity: actionIntent == null ? 1.05 : 1.15,
+    );
 
-    if (!_llmReady || _llmChat == null) {
-      final fallback = _buildCoreReply(
+    if (!s.isCoreReady) {
+      if (!s.isCoreDownloading) {
+        unawaited(_ensureCoreDownloaded());
+      }
+      final fallbackReply = await _handleCorePrompt(
         input: trimmed,
         workflowOverride: s.workflowOverride,
-        actionIntent: null,
+        actionIntent: actionIntent,
+        precomputedActionOutcome: actionOutcome,
       );
-      emit(
-        _active!.copyWith(
-          chatMessages: [
-            ..._active!.chatMessages,
-            NeuralineChatMessage(role: 'assistant', text: fallback),
-          ],
-        ),
-      );
+      _replaceLastAssistantMessage(fallbackReply);
+      await Future.delayed(const Duration(milliseconds: 250));
+      _setCoreBehavior('neural_drift');
+      emit(_active!.copyWith(isGenerating: false));
       return;
     }
 
+    final prompt = _buildCorePrompt(
+      input: trimmed,
+      workflowOverride: s.workflowOverride,
+      actionIntent: actionIntent,
+      actionOutcome: actionOutcome,
+    );
+
+    // Build history from prior chat messages (exclude the just-added empty assistant message)
+    final history = s.chatMessages
+        .where((m) => m.role != 'assistant' || m.text.isNotEmpty)
+        .map((m) => {'role': m.role, 'content': m.text})
+        .toList();
+
     try {
-      await _llmChat!.addQueryChunk(Message.text(text: trimmed, isUser: true));
-      final response = await _llmChat!.generateChatResponse();
+      final rawReply = StringBuffer();
+      final thinkingAll = StringBuffer();
 
-      final responseText = response is TextResponse
-          ? response.token
-          : response.toString();
+      // Flush thinking blocks and content streams progressively
+      void pushUIUpdate() {
+        final thinkingText = thinkingAll.toString();
+        final rawText = rawReply.toString();
+        
+        final cleanRawText = NeuralineResponseParser.extractDisplayText(rawText);
 
-      try {
-        final Map<String, dynamic> data = jsonDecode(responseText);
-        final String message = data['message'] ?? '...';
-        final interventions = data['interventions'] as List?;
+        final formattedThinking = thinkingText.trim().isNotEmpty
+            ? '${_formatThinkingBloc(thinkingText)}\n\n'
+            : '';
 
-        emit(
-          _active!.copyWith(
-            chatMessages: [
-              ..._active!.chatMessages,
-              NeuralineChatMessage(role: 'assistant', text: message),
-            ],
-          ),
-        );
+        _replaceLastAssistantMessage('$formattedThinking$cleanRawText');
+      }
 
-        if (interventions != null) {
-          for (final item in interventions) {
-            _handleAgenticIntervention(item as Map<String, dynamic>);
-          }
+      await for (final response in _coreService.generateResponse(prompt, history: history)) {
+        if (response.kind == NeuralineCoreChunkKind.thinking) {
+          thinkingAll.write(response.text);
+          pushUIUpdate();
+        } else {
+          rawReply.write(response.text);
+          pushUIUpdate();
         }
-      } catch (_) {
-        // Model returned non-JSON — surface it as-is.
+      }
+
+      final cleanRawReply = NeuralineResponseParser.extractDisplayText(rawReply.toString());
+      final calls = NeuralineResponseParser.extractCalls(rawReply.toString());
+
+      final reply = _finalizeCoreReply(
+        cleanRawReply,
+        fallback: await _handleCorePrompt(
+          input: trimmed,
+          workflowOverride: s.workflowOverride,
+          actionIntent: actionIntent,
+          precomputedActionOutcome: actionOutcome,
+        ),
+      );
+
+      final finalThinking = thinkingAll.toString().trim().isNotEmpty
+          ? '${_formatThinkingBloc(thinkingAll.toString())}\n\n'
+          : '';
+
+      _replaceLastAssistantMessage('$finalThinking$reply');
+
+      // Execute calls silently
+      for (final call in calls) {
+        unawaited(_dispatchCall(call));
+      }
+    } catch (e) {
+      final current = _active;
+      if (current != null) {
         emit(
-          _active!.copyWith(
-            chatMessages: [
-              ..._active!.chatMessages,
-              NeuralineChatMessage(role: 'assistant', text: responseText),
-            ],
+          current.copyWith(
+            isCoreReady: false,
+            coreStatusMessage:
+                'Neuraline Core backend hit an error and is restarting...',
           ),
         );
       }
-    } catch (e) {
-      debugPrint('LLM Chat Error: $e');
+      unawaited(_bootstrapCore());
+
+      final fallbackReply = await _handleCorePrompt(
+        input: trimmed,
+        workflowOverride: s.workflowOverride,
+        actionIntent: actionIntent,
+        precomputedActionOutcome: actionOutcome,
+      );
+      _replaceLastAssistantMessage(fallbackReply);
     }
 
     await Future.delayed(const Duration(milliseconds: 250));
     _setCoreBehavior('neural_drift');
-  }
-
-  void _handleAgenticIntervention(Map<String, dynamic> item) {
-    final action = item['action'] as String?;
-    final nodeIdRaw = item['node_id'];
-    final intensity = (item['intensity'] as num?)?.toDouble() ?? 1.0;
-
-    switch (action) {
-      case 'isolate_node':
-        if (nodeIdRaw != null) {
-          final id = int.tryParse(nodeIdRaw.toString());
-          if (id != null) selectNode(id);
-        }
-      case 'set_visual_state':
-        final state = item['state'] as String? ?? 'active';
-        _setCoreBehavior(state, intensity: intensity);
-      case 'link_nodes':
-        debugPrint(
-          'LLM Intervention: linking nodes ${item['source_id']} -> ${item['target_id']}',
-        );
-    }
+    emit(_active!.copyWith(isGenerating: false));
   }
 
   // ── Note CRUD ───────────────────────────────────────────────────────────────
@@ -559,9 +639,26 @@ class NeuralineCubit extends Cubit<NeuralineState> {
 
   // ── LLM / AI traversal ─────────────────────────────────────────────────────
 
-  Future<void> aiSearchTraverse(String userQuery) async {
+  void _enterTraverseMode() {
+    _setCoreBehavior('traversing', intensity: 1.2);
+    _js('window.neuraline.setTraverseMode(true)');
+  }
+
+  void _exitTraverseMode() {
+    _setCoreBehavior('neural_fire');
+    _js('window.neuraline.setTraverseMode(false)');
+  }
+
+  Future<List<NeuralineNote>> aiSearchTraverse(String userQuery, {int limit = 4}) async {
     final s = _active;
-    if (s == null || s.isTraversing) return;
+    if (s == null || s.isTraversing) return const [];
+
+    final matches = _searchNotes(userQuery, limit: limit);
+    if (matches.isEmpty) {
+      _js('window.neuraline.setTraversed([])');
+      _exitTraverseMode();
+      return const [];
+    }
 
     _setCoreBehavior('traversing', intensity: 1.1);
     emit(
@@ -572,28 +669,39 @@ class NeuralineCubit extends Cubit<NeuralineState> {
       ),
     );
 
-    // TODO: replace with real findSimilarNotes() call
-    final neuralPath = <int>[10, 42, 7];
+    final neuralPath = matches.reversed.map((note) => note.id).toList();
     _js('window.neuraline.setTraversed(${jsonEncode(neuralPath)})');
 
-    await Future.delayed(const Duration(seconds: 4));
+    await Future.delayed(
+      Duration(milliseconds: matches.length > 1 ? 1500 : 900),
+    );
 
-    _setCoreBehavior('neural_drift');
+    _setCoreBehavior('neural_fire');
     _js('window.neuraline.focusNode("${neuralPath.last}")');
     _js('window.neuraline.setTraversed([])');
 
     final current = _active;
-    if (current == null) return;
+    final bestMatch = matches.first;
+    if (current == null) return matches;
 
     emit(
       current.copyWith(
         isTraversing: false,
-        selectedNodeId: neuralPath.last,
+        selectedNodeId: bestMatch.id,
         showEditor: true,
-        coreBehavior: 'neural_drift',
+        showChat: false,
+        showWorkflowOverride: false,
+        activeNoteId: bestMatch.id,
+        activeNoteTitle: bestMatch.title,
+        activeNoteContent: bestMatch.contentJson,
+        referenceCount: bestMatch.referencesOut.length,
+        linkCount: bestMatch.referencesIn.length,
+        coreBehavior: 'neural_fire',
         coreBehaviorIntensity: 1.0,
       ),
     );
+    _js('window.neuraline.selectNode("${bestMatch.id}")');
+    return matches;
   }
 
   // ── Sphere controls ─────────────────────────────────────────────────────────
@@ -679,12 +787,383 @@ class NeuralineCubit extends Cubit<NeuralineState> {
     final overrideLead = workflowText.isEmpty
         ? ''
         : 'Workflow override active: "$workflowText". ';
+    final coreLead = _active?.isCoreReady == true
+        ? ''
+        : '${_active?.coreStatusMessage ?? "Neuraline Core is still preparing."} ';
 
     if (actionIntent != null) {
-      return '${overrideLead}I detected an agentic intent for `$actionIntent`. MediaPipe tool execution is not wired yet, but this chat panel and the Three.js core-state bridge are ready for that next step.';
+      return '$overrideLead$coreLead'
+          'I detected the `$actionIntent` intent, but I still need a note id, title, or a currently selected note to act on.';
     }
 
-    return '${overrideLead}I heard: "$input". The core chat panel is now wired into Neuraline, and this is where local MediaPipe streaming plus ObjectBox-backed actions will surface next.';
+    final suggestions = _searchNotes(input, limit: 2);
+    if (suggestions.isNotEmpty) {
+      final preview = suggestions
+          .map((note) => '#${note.id} "${note.title}"')
+          .join(', ');
+      return '$overrideLead$coreLead'
+          'I heard: "$input". Closest local matches: $preview. Ask me to focus, trash, or create from here.';
+    }
+
+    return '$overrideLead$coreLead'
+        'I heard: "$input". I can create a note, focus a node, trash the current note, or search the local graph.';
+  }
+
+  Future<String> _handleCorePrompt({
+    required String input,
+    required String workflowOverride,
+    required String? actionIntent,
+    _CoreActionOutcome? precomputedActionOutcome,
+  }) async {
+    final workflowText = workflowOverride.trim();
+    final overrideLead = workflowText.isEmpty
+        ? ''
+        : 'Workflow override active: "$workflowText". ';
+    final coreLead = _active?.isCoreReady == true
+        ? ''
+        : '${_active?.coreStatusMessage ?? "Neuraline Core is still preparing."} ';
+
+    final actionOutcome =
+        precomputedActionOutcome ??
+        (actionIntent == null
+            ? null
+            : await _performCoreAction(
+                input: input,
+                actionIntent: actionIntent,
+              ));
+
+    if (actionOutcome != null) {
+      return '$overrideLead$coreLead${actionOutcome.userFacingSummary}';
+    }
+
+    return _buildCoreReply(
+      input: input,
+      workflowOverride: workflowOverride,
+      actionIntent: actionIntent,
+    );
+  }
+
+  Future<_CoreActionOutcome?> _performCoreAction({
+    required String input,
+    required String actionIntent,
+  }) async {
+    switch (actionIntent) {
+      case 'notes':
+        final title = _extractNoteTitle(input);
+        createNewNote(title: title);
+        final created = _active?.activeNoteId;
+        return _CoreActionOutcome(
+          executed: true,
+          userFacingSummary: 'Created "$title" and spawned it into the sphere.',
+          llmContext:
+              'Action completed: created note ${created == null ? "" : "#$created "}with title "$title".',
+        );
+      case 'trash_note':
+        final note = _resolveNoteFromInput(input);
+        if (note == null) {
+          return const _CoreActionOutcome(
+            executed: false,
+            userFacingSummary:
+                'I still need the note id, exact title, or a selected note before I can trash it.',
+            llmContext:
+                'Action blocked: trash_note requested but no note could be resolved from the user request.',
+          );
+        }
+        if (note.isTrashed) {
+          return _CoreActionOutcome(
+            executed: false,
+            userFacingSummary: '"${note.title}" is already trashed.',
+            llmContext:
+                'Action not needed: note #${note.id} "${note.title}" was already trashed.',
+          );
+        }
+        trashNote(note.id);
+        return _CoreActionOutcome(
+          executed: true,
+          userFacingSummary: 'Moved "${note.title}" to trash.',
+          llmContext:
+              'Action completed: trashed note #${note.id} "${note.title}".',
+        );
+      case 'maps_to':
+        final note = _resolveNoteFromInput(input);
+        if (note == null) {
+          return const _CoreActionOutcome(
+            executed: false,
+            userFacingSummary:
+                'I still need the note id, exact title, or a selected note before I can focus it.',
+            llmContext:
+                'Action blocked: maps_to requested but no note could be resolved from the user request.',
+          );
+        }
+        selectNode(note.id);
+        return _CoreActionOutcome(
+          executed: true,
+          userFacingSummary: 'Focused "${note.title}" and opened it.',
+          llmContext:
+              'Action completed: focused note #${note.id} "${note.title}" and opened the editor.',
+        );
+      case 'search_memory':
+        final matches = await aiSearchTraverse(input);
+        if (matches.isEmpty) {
+          return _CoreActionOutcome(
+            executed: false,
+            userFacingSummary:
+                'I could not find a local note that matches "$input".',
+            llmContext:
+                'Action completed with no results: search_memory found no local notes for "$input".',
+          );
+        }
+        final summary = matches
+            .take(3)
+            .map((note) => '#${note.id} "${note.title}"')
+            .join(', ');
+        return _CoreActionOutcome(
+          executed: true,
+          userFacingSummary:
+              'I traced ${matches.length} likely ${matches.length == 1 ? "match" : "matches"} and focused the strongest one. Closest notes: $summary.',
+          llmContext:
+              'Action completed: search_memory found ${matches.length} matches and focused #${matches.first.id} "${matches.first.title}". Closest matches: $summary.',
+        );
+      default:
+        return null;
+    }
+  }
+
+  String _buildCorePrompt({
+    required String input,
+    required String workflowOverride,
+    required String? actionIntent,
+    required _CoreActionOutcome? actionOutcome,
+  }) {
+    final activeId = _active?.activeNoteId ?? _active?.selectedNodeId;
+    final activeNote = activeId == null ? null : _repository.getNote(activeId);
+    final relevantNotes = _searchNotes(input, limit: 4);
+    final allNotes = _repository.getAllNotes();
+    final orphanedNotes = allNotes.where((n) => !n.referencesOut.any((r) => allNotes.any((rn) => rn.id == r)) && !n.referencesIn.any((r) => allNotes.any((rn) => rn.id == r))).toList();
+    final prompt = StringBuffer();
+
+    prompt.writeln('User request: $input');
+
+    if (workflowOverride.trim().isNotEmpty) {
+      prompt.writeln('Workflow override: ${workflowOverride.trim()}');
+    }
+
+    if (actionIntent != null) {
+      prompt.writeln('Detected action intent: $actionIntent');
+    }
+
+    if (actionOutcome != null) {
+      prompt.writeln(actionOutcome.llmContext);
+    }
+
+    // Active note context
+    if (activeNote != null) {
+      prompt.writeln(
+        'Active note: #${activeNote.id} "${activeNote.title}" trashed=${activeNote.isTrashed} outgoingLinks=${activeNote.referencesOut.length} incomingLinks=${activeNote.referencesIn.length}.',
+      );
+    } else {
+      prompt.writeln('Current note: none selected.');
+    }
+
+    // Knowledge graph context
+    prompt.writeln('Knowledge graph:');
+    for (final note in allNotes) {
+      if (note.referencesOut.isNotEmpty || note.referencesIn.isNotEmpty) {
+        prompt.writeln(
+          '- #${note.id} "${note.title}" links_out=[${note.referencesOut.join(', ')}] links_in=[${note.referencesIn.join(', ')}]',
+        );
+      }
+    }
+    if (orphanedNotes.isNotEmpty) {
+      prompt.writeln('Orphaned notes:');
+      for (final note in orphanedNotes) {
+        prompt.writeln('- #${note.id} "${note.title}"');
+      }
+    }
+
+    // Recent activity (last 5 touched notes)
+    final recentNotes = _searchNotes('', limit: 5);
+    if (recentNotes.isNotEmpty) {
+      prompt.writeln('Recent activity (touched notes):');
+      for (final note in relevantNotes) {
+        prompt.writeln('- #${note.id} "${note.title}" trashed=${note.isTrashed} modified=${note.lastModified.toIso8601String()}');
+      }
+    }
+
+    // Relevant notes context
+    if (relevantNotes.isNotEmpty) {
+      prompt.writeln('Relevant local notes:');
+      for (final note in relevantNotes) {
+        prompt.writeln(
+          '- #${note.id} "${note.title}" trashed=${note.isTrashed} modified=${note.lastModified.toIso8601String()}',
+        );
+      }
+    }
+
+    prompt.writeln(
+      'Respond in 1-3 concise sentences. Be grounded in the local context above. If the app already completed an action, acknowledge the result and guide the user to the next useful step.',
+    );
+    return prompt.toString();
+  }
+
+  String _finalizeCoreReply(String raw, {required String fallback}) {
+    final cleaned = raw
+        .replaceAll(RegExp(r' {2,}'), ' ')
+        .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+        .replaceAll(RegExp(r' +([,.!?])'), r'$1')
+        .trim();
+    return cleaned.isEmpty ? fallback : cleaned;
+  }
+
+  void _replaceLastAssistantMessage(String text) {
+    final current = _active;
+    if (current == null) return;
+
+    final trimmed = text.trimLeft();
+    final messages = [...current.chatMessages];
+    if (messages.isNotEmpty && messages.last.role == 'assistant') {
+      messages[messages.length - 1] = NeuralineChatMessage(
+        role: 'assistant',
+        text: trimmed,
+      );
+    } else {
+      messages.add(NeuralineChatMessage(role: 'assistant', text: trimmed));
+    }
+
+    emit(current.copyWith(chatMessages: messages));
+  }
+
+  NeuralineNote? _resolveNoteFromInput(String input) {
+    final lower = input.toLowerCase();
+    if (RegExp(r'\b(this|current|selected)\b').hasMatch(lower)) {
+      final activeId = _active?.activeNoteId ?? _active?.selectedNodeId;
+      if (activeId != null) {
+        final activeNote = _repository.getNote(activeId);
+        if (activeNote != null) return activeNote;
+      }
+    }
+
+    final idMatch = RegExp(r'\b\d+\b').firstMatch(input);
+    if (idMatch != null) {
+      final id = int.tryParse(idMatch.group(0)!);
+      if (id != null) {
+        final note = _repository.getNote(id);
+        if (note != null) return note;
+      }
+    }
+
+    final query = _cleanLookupQuery(input);
+    final matches = _searchNotes(query.isEmpty ? input : query, limit: 1);
+    return matches.isEmpty ? null : matches.first;
+  }
+
+  List<NeuralineNote> _searchNotes(String query, {int limit = 5}) {
+    final cleanedQuery = _cleanLookupQuery(query);
+    final normalizedQuery = cleanedQuery.isEmpty ? query : cleanedQuery;
+    final normalized = normalizedQuery.toLowerCase().trim();
+    if (normalized.isEmpty) return const [];
+
+    final tokens = normalized
+        .split(RegExp(r'\s+'))
+        .where((token) => token.isNotEmpty)
+        .toList();
+    if (tokens.isEmpty) return const [];
+
+    final candidates = <({NeuralineNote note, double score})>[];
+    for (final note in _repository.getAllNotes()) {
+      if (note.isTrashed) continue;
+
+      final title = note.title.toLowerCase();
+      final content = note.contentJson.toLowerCase();
+      var score = 0.0;
+
+      if (title.contains(normalized)) score += 8.0;
+      if (content.contains(normalized)) score += 3.0;
+
+      for (final token in tokens) {
+        if (note.id.toString() == token) score += 12.0;
+        if (title.contains(token)) score += 2.5;
+        if (content.contains(token)) score += 1.0;
+      }
+
+      if (score > 0) {
+        candidates.add((note: note, score: score));
+      }
+    }
+
+    candidates.sort((a, b) {
+      final scoreCompare = b.score.compareTo(a.score);
+      if (scoreCompare != 0) return scoreCompare;
+      return b.note.lastModified.compareTo(a.note.lastModified);
+    });
+
+    return candidates.take(limit).map((entry) => entry.note).toList();
+  }
+
+  String _cleanLookupQuery(String input) {
+    return input
+        .toLowerCase()
+        .replaceAll(
+          RegExp(
+            r'\b(please|can|you|create|make|new|note|search|find|for|about|focus|map|open|show|trash|the|a|an|to|on|called|named)\b',
+          ),
+          ' ',
+        )
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+
+  String _extractNoteTitle(String input) {
+    if (input.trim().isEmpty) return 'Untitled';
+
+    // Define the patterns
+    final quoteRegex = RegExp('"([^"]+)"|\\\'([^\\\']+)\\\'');
+    final namedRegex = RegExp(
+      r'(?:called|named|title(?:d)?|label(?:ed)?)\s+(.+?)(?=\s+with|\s+and|\.|$)',
+      caseSensitive: false,
+    );
+
+    // 1. Try Quoted Text
+    // We call firstMatch(input) to get a RegExpMatch object
+    final Iterable<RegExpMatch> quoteMatches = quoteRegex.allMatches(input);
+    if (quoteMatches.isNotEmpty) {
+      final match = quoteMatches.first;
+      // .group() is called on the MATCH, not the regex pattern
+      final quotedTitle = match.group(1) ?? match.group(2);
+      if (quotedTitle != null && quotedTitle.trim().isNotEmpty) {
+        return quotedTitle.trim();
+      }
+    }
+
+    // 2. Try Named Keywords
+    final namedMatch = namedRegex.firstMatch(input);
+    if (namedMatch != null) {
+      final namedTitle = namedMatch.group(1)?.trim();
+      if (namedTitle != null && namedTitle.isNotEmpty) {
+        return _sanitize(namedTitle);
+      }
+    }
+
+    // 3. Fallback: Clean start of string
+    String cleaned = input.replaceAll(
+      RegExp(
+        r'^\b(create|make|add|start|open|a|an|new|note|write)\b\s*',
+        caseSensitive: false,
+      ),
+      '',
+    ).trim();
+
+    final result = _sanitize(cleaned);
+    return result.isEmpty ? 'Untitled' : result;
+  }
+
+
+  /// Helper to strip trailing punctuation and extra whitespace
+  String _sanitize(String text) {
+    return text
+        .replaceAll(RegExp(r'[.?!]+$'), '') // Remove trailing punctuation
+        .replaceAll(RegExp(r'\s+'), ' ')     // Collapse multiple spaces
+        .trim();
   }
 
   void _js(String script) {
@@ -692,5 +1171,349 @@ class NeuralineCubit extends Cubit<NeuralineState> {
       '_js: ${script.length > 80 ? "${script.substring(0, 80)}…" : script}',
     );
     sphereKey.currentState?.executeScript(script);
+  }
+
+  // Think formatter: formats thinking into a clean, narrative blockquote
+  String _formatThinkingBloc(String text) {
+    if (text.trim().isEmpty) return '> *Thinking...*';
+
+    // Add GitHub Flavored Markdown blockquote to every line of the thinking text
+    final blockquoted = text
+        .split('\n')
+        .map((line) => '> $line')
+        .join('\n');
+
+    return '> **Window:**\n$blockquoted';
+  }
+
+  /// Summarizes the current session and stores it for cross-session memory
+  /// Call this manually when the app is closing, or hook into app lifecycle
+  Future<void> onAppClosing() async {
+    final s = _active;
+    if (s == null || s.chatMessages.isEmpty) return;
+    if (!s.isCoreReady) return; // Skip if server already shut down
+
+    final summaryMessages = s.chatMessages
+        .where((m) => m.text.isNotEmpty)
+        .take(20)
+        .map((m) => '${m.role}: ${m.text}')
+        .join('\n');
+
+    final prompt = '''
+Summarize this conversation session concisely. Capture:
+- Key user intents or goals expressed
+- Any preferences or patterns observed in user behavior
+- Important decisions, notes created/modified, or actions taken
+- Any follow-up needed or unresolved items
+
+Session messages:
+$summaryMessages
+
+Respond in 2-4 bullet-like lines (use dashes).''';
+
+    try {
+      final summaryBuffer = StringBuffer();
+      await for (final chunk in _coreService.generateResponse(prompt, history: const [])) {
+        if (chunk.kind == NeuralineCoreChunkKind.text) {
+          summaryBuffer.write(chunk.text);
+        }
+      }
+      final summary = summaryBuffer.toString().trim();
+      if (summary.isEmpty) return;
+
+      final dir = Directory('${Directory.current.path}/sessions');
+      if (!await dir.exists()) {
+        await dir.create(recursive: true);
+      }
+      final timestamp = DateTime.now().millisecondsSinceEpoch;
+      final file = File('${dir.path}/session_$timestamp.json');
+      await file.writeAsString(jsonEncode({
+        'timestamp': DateTime.now().toIso8601String(),
+        'summary': summary,
+      }));
+    } catch (e) {
+      debugPrint('Failed to summarize session: $e');
+    }
+  }
+
+  Future<void> _dispatchCall(NeuralineCall call) async {
+    switch (call.fn) {
+      case 'create_note':
+        final title = call.args['title'] as String? ?? 'Untitled';
+        createNewNote(title: title);
+        break;
+      case 'trash_note':
+        final id = call.args['id'];
+        if (id is int) trashNote(id);
+        else if (id is String && int.tryParse(id) != null) trashNote(int.parse(id)!);
+        break;
+      case 'restore_note':
+        final id = call.args['id'];
+        if (id is int) restoreNote(id);
+        else if (id is String && int.tryParse(id) != null) restoreNote(int.parse(id)!);
+        break;
+      case 'delete_note':
+        final id = call.args['id'];
+        if (id is int) deleteNote(id);
+        else if (id is String && int.tryParse(id) != null) deleteNote(int.parse(id)!);
+        break;
+      case 'save_note':
+        final title = call.args['title'] as String?;
+        final content = call.args['content'] as String?;
+        saveNote(title: title, contentJson: content);
+        break;
+      case 'search_notes': {
+        final query = call.args['query'] as String?;
+        final limit = call.args['limit'] as int? ?? 5;
+        final tags = call.args['tags'] as List<dynamic>?;
+        if (query != null) {
+          _enterTraverseMode();
+          await aiSearchTraverse(query, limit: limit);
+        }
+        break;
+      }
+      case 'focus_node':
+        final id = call.args['id'];
+        if (id is int) selectNode(id);
+        else if (id is String && int.tryParse(id) != null) selectNode(int.parse(id)!);
+        break;
+      case 'close_editor':
+        closeEditor();
+        break;
+      case 'set_flattened':
+        final value = call.args['value'];
+        if (value is bool) setFlattened(value);
+        break;
+      case 'set_auto_rotate':
+        final value = call.args['value'];
+        if (value is bool) setAutoRotate(value);
+        break;
+      case 'set_dim':
+        final value = call.args['value'];
+        if (value is bool) setDim(value);
+        break;
+      case 'get_note':
+        final id = call.args['id'];
+        final noteId = id is int ? id : (int.tryParse(id.toString()));
+        if (noteId != null) {
+          final note = _repository.getNote(noteId);
+          if (note != null) {
+            debugPrint('Neuraline: get_note returned ${note.title}');
+          }
+        }
+        break;
+      case 'get_all_notes':
+        final notes = _repository.getAllNotes();
+        debugPrint('Neuraline: get_all_notes returned ${notes.length} notes');
+        break;
+      case 'search_notes':
+        final query = call.args['query'] as String?;
+        if (query != null) await aiSearchTraverse(query);
+        break;
+      case 'summarize_notes':
+        final notes = _repository.getAllNotes();
+        final summary = StringBuffer();
+        summary.writeln('You have ${notes.length} notes:');
+        for (final n in notes.take(5)) {
+          summary.writeln('- ${n.title}');
+        }
+        if (notes.length > 5) {
+          summary.writeln('... and ${notes.length - 5} more');
+        }
+        debugPrint('Neuraline: summarize_notes -> ${summary.toString()}');
+        break;
+      case 'open_note':
+        final id = call.args['id'];
+        final noteId = id is int ? id : (int.tryParse(id.toString()));
+        if (noteId != null) {
+          selectNode(noteId);
+        }
+        break;
+      case 'get_trash':
+        // Query trashed notes - using manual filter for now
+        final allNotes = _repository.getAllNotes();
+        final trashed = allNotes.where((n) => n.isTrashed).toList();
+        debugPrint('Neuraline: get_trash found ${trashed.length} notes');
+        break;
+      case 'favorite_note':
+        final id = call.args['id'];
+        final noteId = id is int ? id : (int.tryParse(id.toString()));
+        if (noteId != null) {
+          final note = _repository.getNote(noteId);
+          if (note != null) {
+            note.isFavorite = true;
+            _repository.saveNote(note);
+          }
+        }
+        break;
+      case 'unfavorite_note':
+        final id = call.args['id'];
+        final noteId = id is int ? id : (int.tryParse(id.toString()));
+        if (noteId != null) {
+          final note = _repository.getNote(noteId);
+          if (note != null) {
+            note.isFavorite = false;
+            _repository.saveNote(note);
+          }
+        }
+        break;
+      case 'get_backlinks':
+        final id = call.args['id'];
+        final noteId = id is int ? id : (int.tryParse(id.toString()));
+        if (noteId != null) {
+          final backlinks = _repository.getBacklinks(noteId);
+          debugPrint('Neuraline: get_backlinks found ${backlinks.length} references');
+        }
+        break;
+case 'link_notes':
+        final sourceId = call.args['source_id'];
+        final targetId = call.args['target_id'];
+        final relation = call.args['relation'] as String?;
+        final src = sourceId is int ? sourceId : (int.tryParse(sourceId.toString()));
+        final tgt = targetId is int ? targetId : (int.tryParse(targetId.toString()));
+        if (src != null && tgt != null) {
+          final source = _repository.getNote(src);
+          final target = _repository.getNote(tgt);
+          if (source != null && target != null) {
+            _repository.linkNotes(source: source, target: target);
+          }
+        }
+        break;
+      case 'update_note':
+        final id = call.args['id'];
+        final noteId = id is int ? id : (int.tryParse(id.toString()));
+        if (noteId != null) {
+          final note = _repository.getNote(noteId);
+          if (note != null) {
+            final title = call.args['title'] as String?;
+            final content = call.args['content'] as String?;
+            final append = call.args['append'] as bool? ?? false;
+            if (title != null) note.title = title;
+            if (content != null) {
+              if (append) {
+                note.contentJson = note.contentJson + '\n' + content;
+              } else {
+                note.contentJson = content;
+              }
+            }
+            _repository.saveNote(note);
+          }
+        }
+        break;
+      case 'read_note':
+        final id = call.args['id'];
+        final noteId = id is int ? id : (int.tryParse(id.toString()));
+        if (noteId != null) {
+          final note = _repository.getNote(noteId);
+          if (note != null) {
+            debugPrint('Neuraline: read_note ${note.id} "${note.title}": ${note.contentJson}');
+          }
+        }
+        break;
+      case 'create_task':
+        final title = call.args['title'] as String? ?? 'New Task';
+        final deadline = call.args['deadline'] as String?;
+        final priority = call.args['priority'] as String? ?? 'medium';
+        final linkedNoteId = call.args['linked_note_id'];
+        final noteId = linkedNoteId is int ? linkedNoteId : (int.tryParse(linkedNoteId.toString()));
+        // Create task as a note with special marker
+        final taskNote = _repository.createNote(
+          title: '[TASK] $title',
+          contentJson: jsonEncode({
+            'type': 'task',
+            'deadline': deadline,
+            'priority': priority,
+            'completed': false,
+            'linkedNoteId': noteId,
+          }),
+        );
+        _setCoreBehavior('neural_fire');
+        debugPrint('Neuraline: created_task "${taskNote.title}"');
+        break;
+      case 'complete_task':
+        final id = call.args['id'];
+        final noteId = id is int ? id : (int.tryParse(id.toString()));
+        if (noteId != null) {
+          final note = _repository.getNote(noteId);
+          if (note != null && note.title.startsWith('[TASK]')) {
+            final content = jsonDecode(note.contentJson) as Map<String, dynamic>;
+            content['completed'] = true;
+            note.contentJson = jsonEncode(content);
+            _repository.saveNote(note);
+            _setCoreBehavior('neural_sync');
+          }
+        }
+        break;
+      case 'set_goal':
+        final title = call.args['title'] as String? ?? 'New Goal';
+        final description = call.args['description'] as String?;
+        final deadline = call.args['deadline'] as String?;
+        final id = call.args['id'];
+        final goalId = id is int ? id : (int.tryParse(id.toString()));
+        if (goalId != null) {
+          final note = _repository.getNote(goalId);
+          if (note != null) {
+            if (title != null) note.title = '[GOAL] $title';
+            note.contentJson = jsonEncode({
+              'type': 'goal',
+              'description': description,
+              'deadline': deadline,
+            });
+            _repository.saveNote(note);
+          }
+        } else {
+          _repository.createNote(
+            title: '[GOAL] $title',
+            contentJson: jsonEncode({
+              'type': 'goal',
+              'description': description,
+              'deadline': deadline,
+            }),
+          );
+          _setCoreBehavior('neural_fire');
+        }
+        break;
+      case 'navigate':
+        final view = call.args['view'] as String?;
+        final noteId = call.args['note_id'];
+        final nid = noteId is int ? noteId : (int.tryParse(noteId.toString()));
+        if (view != null) {
+          switch (view) {
+            case 'notes':
+              closeEditor();
+              break;
+            case 'tasks':
+            case 'goals':
+            case 'graph':
+            case 'home':
+              closeEditor();
+              break;
+            case 'focus':
+              if (nid != null) selectNode(nid);
+              break;
+            case 'search':
+              // Open search - handled by chat
+              break;
+          }
+        }
+        break;
+      case 'start_focus':
+        final duration = call.args['duration_minutes'] as int? ?? 25;
+        final noteId = call.args['note_id'];
+        final label = call.args['label'] as String?;
+        final nid = noteId is int ? noteId : (int.tryParse(noteId.toString()));
+        _setCoreBehavior('neural_fire');
+        debugPrint('Neuraline: focus session $duration min${label != null ? ' ($label)' : ''}${nid != null ? ' on note $nid' : ''}');
+        break;
+      default:
+        debugPrint('Neuraline: unknown function ${call.fn}');
+    }
+  }
+
+  @override
+  Future<void> close() async {
+    await onAppClosing();
+    await _coreService.dispose();
+    await super.close();
   }
 }

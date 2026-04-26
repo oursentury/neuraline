@@ -2,13 +2,22 @@ import 'package:flutter/material.dart';
 import 'package:hux/hux.dart';
 import 'package:neuraline/logic/neuraline.dart';
 import 'package:neuraline/theming/colors.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import 'package:neuraline/markdown/markdown_text.dart';
+import 'package:sdga_icons/sdga_icons.dart';
 
 class NeuralineChatPage extends StatefulWidget {
   final List<NeuralineChatMessage> messages;
   final String workflowOverride;
   final bool showWorkflowOverride;
   final String coreBehavior;
+  final bool isCoreReady;
+  final bool isCoreDownloading;
+  final double coreDownloadProgress;
+  final String coreStatusMessage;
+  final bool isGenerating;
   final VoidCallback onClose;
+  final VoidCallback onRetryCoreDownload;
   final ValueChanged<String> onSend;
   final ValueChanged<String> onWorkflowOverrideChanged;
   final ValueChanged<bool> onWorkflowOverrideVisibilityChanged;
@@ -19,7 +28,13 @@ class NeuralineChatPage extends StatefulWidget {
     required this.workflowOverride,
     required this.showWorkflowOverride,
     required this.coreBehavior,
+    required this.isCoreReady,
+    required this.isCoreDownloading,
+    required this.coreDownloadProgress,
+    required this.coreStatusMessage,
+    required this.isGenerating,
     required this.onClose,
+    required this.onRetryCoreDownload,
     required this.onSend,
     required this.onWorkflowOverrideChanged,
     required this.onWorkflowOverrideVisibilityChanged,
@@ -33,6 +48,19 @@ class _NeuralineChatPageState extends State<NeuralineChatPage> {
   late final TextEditingController _messageController;
   late final TextEditingController _workflowController;
   final ScrollController _messagesScrollController = ScrollController();
+
+  bool _looksMarkdown(String s) {
+    if (s == null) return false;
+    final t = s;
+    return t.contains(RegExp(r'(#{1,6}\s)')) || t.contains('**') || t.contains('__') || t.contains('`') || t.contains('```') || RegExp(r'^\s*[-\*]\s+', multiLine: true).hasMatch(t);
+  }
+
+  bool _isMarkdown(String s) {
+    final t = s.trim();
+    if (t.isEmpty) return false;
+    // Simple heuristics for Markdown content
+    return t.contains(RegExp(r'(#{1,6}\s)')) || t.contains('**') || t.contains('_') || t.contains('`') || t.contains('```') || t.contains('\n- ');
+  }
 
   @override
   void initState() {
@@ -51,7 +79,9 @@ class _NeuralineChatPageState extends State<NeuralineChatPage> {
       );
     }
 
-    if (widget.messages.length != oldWidget.messages.length) {
+    final lastChanged = widget.messages.isNotEmpty && oldWidget.messages.isNotEmpty &&
+        (widget.messages.last.text != oldWidget.messages.last.text);
+    if (widget.messages.length != oldWidget.messages.length || lastChanged) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (_messagesScrollController.hasClients) {
           _messagesScrollController.animateTo(
@@ -73,6 +103,7 @@ class _NeuralineChatPageState extends State<NeuralineChatPage> {
   }
 
   void _submitMessage() {
+    if (widget.isGenerating) return;
     final text = _messageController.text.trim();
     if (text.isEmpty) return;
     widget.onSend(text);
@@ -88,6 +119,22 @@ class _NeuralineChatPageState extends State<NeuralineChatPage> {
       default:
         return NeuralineColors.foreground;
     }
+  }
+
+  bool get _showCoreStatus =>
+      widget.isCoreDownloading ||
+      !widget.isCoreReady ||
+      widget.coreStatusMessage.toLowerCase().contains('failed') ||
+      widget.coreStatusMessage.toLowerCase().contains('error');
+
+  Color get _coreStatusColor {
+    final message = widget.coreStatusMessage.toLowerCase();
+    if (widget.isCoreReady) return const Color(0xFF4ADE80);
+    if (widget.isCoreDownloading) return const Color(0xFF5B8EFF);
+    if (message.contains('failed') || message.contains('error')) {
+      return const Color(0xFFFF7A7A);
+    }
+    return const Color(0xFFFFD166);
   }
 
   @override
@@ -141,6 +188,94 @@ class _NeuralineChatPageState extends State<NeuralineChatPage> {
               ],
             ),
           ),
+          if (_showCoreStatus)
+            Container(
+              margin: const EdgeInsets.fromLTRB(18, 14, 18, 0),
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+              decoration: BoxDecoration(
+                color: const Color(0xFF0D131D),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: _coreStatusColor.withValues(alpha: 0.35),
+                  width: 0.8,
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 10,
+                        height: 10,
+                        decoration: BoxDecoration(
+                          color: _coreStatusColor,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          widget.isCoreDownloading
+                              ? 'Downloading Neuraline Core'
+                              : widget.isCoreReady
+                                  ? 'Neuraline Core Ready'
+                                  : 'Neuraline Core Setup',
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                      if (!widget.isCoreReady && !widget.isCoreDownloading)
+                        HuxButton(
+                          variant: .ghost,
+                          onPressed: widget.onRetryCoreDownload,
+                          child: const Text('Retry'),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    widget.coreStatusMessage,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: Colors.white70,
+                      height: 1.4,
+                    ),
+                  ),
+                  if (widget.isCoreDownloading) ...[
+                    const SizedBox(height: 10),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(999),
+                      child: LinearProgressIndicator(
+                        minHeight: 7,
+                        value: widget.coreDownloadProgress > 0
+                            ? widget.coreDownloadProgress
+                                .clamp(0.0, 1.0)
+                                .toDouble()
+                            : null,
+                        backgroundColor: Colors.white10,
+                        valueColor: const AlwaysStoppedAnimation<Color>(
+                          Color(0xFF5B8EFF),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      widget.coreDownloadProgress > 0
+                          ? '${(widget.coreDownloadProgress * 100).toStringAsFixed(0)}%'
+                          : 'Preparing download...',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: Colors.white54,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
           if (widget.showWorkflowOverride)
             Container(
               padding: const EdgeInsets.fromLTRB(18, 16, 18, 12),
@@ -225,7 +360,7 @@ class _NeuralineChatPageState extends State<NeuralineChatPage> {
                   alignment:
                       isUser ? Alignment.centerRight : Alignment.centerLeft,
                   child: Container(
-                    constraints: const BoxConstraints(maxWidth: 700),
+                    constraints: const BoxConstraints(maxWidth: 1100),
                     margin: const EdgeInsets.only(bottom: 12),
                     padding: const EdgeInsets.symmetric(
                       horizontal: 14,
@@ -243,14 +378,32 @@ class _NeuralineChatPageState extends State<NeuralineChatPage> {
                           ),
                         ),
                         const SizedBox(height: 6),
-                        Text(
-                          message.text,
-                          style: TextStyle(
-                            fontSize: 16,
-                            color: _messageColor(message.role),
-                            height: 1.45,
-                          ),
-                        ),
+                        // Markdown render block (no badge)
+                        (() {
+                          final bool isMd = _looksMarkdown(message.text);
+                          return isMd
+                              ? MarkdownText(data: message.text)
+                              : Text(
+                                  message.text,
+                                  style: const TextStyle(fontSize: 16, height: 1.45),
+                                );
+                        }()),
+                        // Copy button for assistant messages
+                          if (message.role != 'user') ...[
+                            Align(
+                              alignment: Alignment.topLeft,
+                              child: HuxButton(
+                                variant: .ghost,
+                                onPressed: () {
+                                  Clipboard.setData(ClipboardData(text: message.text));
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(content: Text('Copied response')),
+                                  );
+                                },
+                                child: Text('Copy', style: TextStyle(color: Colors.white, fontSize: 12),),
+                              ),
+                          )
+                          ],
                       ],
                     ),
                   ),
@@ -275,6 +428,7 @@ class _NeuralineChatPageState extends State<NeuralineChatPage> {
                 Expanded(
                   child: TextField(
                     controller: _messageController,
+                    enabled: !widget.isGenerating,
                     minLines: 1,
                     maxLines: 5,
                     onSubmitted: (_) => _submitMessage(),
@@ -305,9 +459,11 @@ class _NeuralineChatPageState extends State<NeuralineChatPage> {
                   padding: const EdgeInsets.symmetric(vertical: 4),
                   child: HuxButton(
                     variant: .primary,
-                  size: .small,
-                  onPressed: _submitMessage,
-                    child: const Text('Send'),
+                    size: .small,
+                    onPressed: widget.isGenerating ? null : _submitMessage,
+                    child: widget.isGenerating
+                        ? const Icon(Icons.stop_circle_outlined, size: 18)
+                        : const Text('Send'),
                   ),
                 ),
               ],
