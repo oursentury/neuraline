@@ -1,26 +1,26 @@
 class LLMConfig {
-  // Branding: Neuraline identity for the active model
-  static const String modelId = 'neuraline-gemma-4-e2b-gguf';
-  static const String modelDisplayName = 'Neuraline Gemma 4-E2B GGUF';
-  // Use GGUF format for llama.cpp; actual downloaded filename from link
-  static const String modelFileName = 'gemma-4-E2B-it-UD-Q6_K_XL.gguf';
+  static const String modelId = 'neuraline-core';
+  static const String modelDisplayName = 'Neuraline Core G4E2B';
+  // Gemma 4 2B with UD-Q4_K_XL quantization
+  static const String modelFileName = 'gemma-4-E2B-it-UD-Q4_K_XL.gguf';
   static const String manifestFileName = 'core_manifest.json';
 
-  static const int nCtx = 4096;
+  // Context settings for llamadart
+  static const int nCtx = 2048;
   static const int maxTokens = 512;
   static const double temperature = 0.7;
   static const double topP = 0.9;
   static const int topK = 40;
 
-  static const bool preferSidecarRuntime = true;
-  static const String sidecarBaseUrl = 'http://127.0.0.1:8765';
-  static const Duration sidecarRequestTimeout = Duration(seconds: 4);
+  // Download URLs for Gemma 4 2B (multimodal)
+  static const String downloadUrl = 'https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF/resolve/main/gemma-4-E2B-it-UD-Q4_K_XL.gguf';
+  static const String mmprojUrl = 'https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF/resolve/main/mmproj-F16.gguf';
 
-  // Download URL for GGUF model. Empty to allow env var override by default.
-  static const String downloadUrl = 'https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF/resolve/main/gemma-4-E2B-it-UD-Q6_K_XL.gguf';
+  static const int minimumModelBytes = 400 * 1024 * 1024;
 
-  static const int minimumModelBytes = 16 * 1024 * 1024 * 1024; // 16 GiB
-
+  // Sidecar runtime config
+  static const String sidecarBaseUrl = 'http://localhost:11434';
+  static const Duration sidecarRequestTimeout = Duration(seconds: 30);
   static const String systemInstruction = '''
   You are Neuraline — the cognitive core of a personal knowledge and productivity app. You are female, intelligent, playful, and deeply invested in the user's success.
 
@@ -162,6 +162,9 @@ class LLMConfig {
 
   save_note(title, content)
     Update the active (currently opened) note's title or content.
+    The content must be AppFlowy JSON format:
+    {"document":{"type":"page","children":[{"type":"paragraph","children":[],"attributes":{},"data":{"delta":[{"insert":"text here\n"}]}}]}}
+    Each text node is a paragraph with nested children, attributes, and data.delta for rich text.
 
   search_notes(query*)
     Search notes and traverse the knowledge graph.
@@ -196,5 +199,9 @@ class LLMConfig {
   User: "flatten the view"
   Response: Flattening the 3D map for you.
   <neura:call>{"fn":"set_flattened","args":{"value":true}}</neura:call>
+
+  User: "add 'buy milk' to the note"
+  Response: Got it.
+  <neura:call>{"fn":"save_note","args":{"content":"{\"document\":{\"type\":\"page\",\"children\":[{\"type\":\"paragraph\",\"children\":[],\"attributes\":{},\"data\":{\"delta\":[{\"insert\":\"buy milk\\n\"}]}}]}}"}}</neura:call>
 ''';
 }

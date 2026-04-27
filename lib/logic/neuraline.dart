@@ -11,6 +11,54 @@ import 'package:neuraline/logic/neuraline_core_service.dart';
 import 'package:neuraline/logic/neuraline_runtime.dart';
 import 'package:neuraline/widgets/webview.dart';
 
+String _plainTextToAppFlowyJson(String text) {
+  final lines = text.split('\n').where((l) => l.isNotEmpty).toList();
+  final children = lines.map((line) => {
+    'type': 'paragraph',
+    'children': [],
+    'attributes': {},
+    'data': {'delta': [{'insert': '$line\n'}]},
+  }).toList();
+
+  if (children.isEmpty) {
+    children.add({
+      'type': 'paragraph',
+      'children': [],
+      'attributes': {},
+      'data': {'delta': []},
+    });
+  }
+
+  return jsonEncode({
+    'document': {
+      'type': 'page',
+      'children': children,
+    },
+  });
+}
+
+String _extractPlainText(String appFlowyJson) {
+  try {
+    final doc = jsonDecode(appFlowyJson) as Map<String, dynamic>;
+    final children = doc['document']?['children'] as List<dynamic>? ?? [];
+    final buffer = StringBuffer();
+    for (final child in children) {
+      final delta = child['data']?['delta'] as List<dynamic>?;
+      if (delta != null) {
+        for (final op in delta) {
+          final insert = op['insert'];
+          if (insert is String) {
+            buffer.write(insert);
+          }
+        }
+      }
+    }
+    return buffer.toString();
+  } catch (_) {
+    return appFlowyJson;
+  }
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 //  STATE
 // ─────────────────────────────────────────────────────────────────────────────
@@ -54,9 +102,15 @@ class NeuralineResponseParser {
     r'<neura:call>(.*?)</neura:call>',
     dotAll: true,
   );
+  static final _channelPattern = RegExp(
+    r'<\|channel\|>(.*?)<\|endchannel\|>',
+    dotAll: true,
+  );
 
   static String extractDisplayText(String raw) {
-    return raw.replaceAll(_callPattern, '').trim();
+    var cleaned = raw.replaceAll(_callPattern, '');
+    cleaned = cleaned.replaceAll(_channelPattern, '');
+    return cleaned.trim();
   }
 
   static List<NeuralineCall> extractCalls(String raw) {
@@ -197,6 +251,12 @@ class NeuralineCubit extends Cubit<NeuralineState> {
   NeuralineCubit(this._repository, this.sphereKey)
     : super(const NeuralineIsStarting());
 
+  Future<String> processToolCall(String fn, Map<String, dynamic> args) async {
+    final call = NeuralineCall(fn: fn, args: args);
+    await _dispatchCall(call);
+    return 'OK';
+  }
+
   // ── Lifecycle ───────────────────────────────────────────────────────────────
 
   /// Call once from the root widget after BLoC is provided.
@@ -218,6 +278,7 @@ class NeuralineCubit extends Cubit<NeuralineState> {
       ),
     );
 
+    _coreService.onToolCall = (fn, args) => processToolCall(fn, args);
     final snapshot = await _coreService.bootstrap();
     final current = _active;
     if (current == null) return;
@@ -386,20 +447,12 @@ class NeuralineCubit extends Cubit<NeuralineState> {
   Future<void> sendChatMessage(String input) async {
     final s = _active;
     if (s == null) return;
-    
+
     // Prevent overlapping queries
     if (s.isGenerating) return;
 
     final trimmed = input.trim();
     if (trimmed.isEmpty) return;
-    
-    final actionIntent = _inferCoreAction(trimmed);
-    final actionOutcome = actionIntent == null
-        ? null
-        : await _performCoreAction(
-            input: trimmed,
-            actionIntent: actionIntent,
-          );
 
     final withUserMessage = [
       ...s.chatMessages,
@@ -415,10 +468,7 @@ class NeuralineCubit extends Cubit<NeuralineState> {
         isGenerating: true,
       ),
     );
-    _setCoreBehavior(
-      actionIntent == null ? 'neural_fire' : 'neural_sync',
-      intensity: actionIntent == null ? 1.05 : 1.15,
-    );
+    _setCoreBehavior('neural_fire', intensity: 1.05);
 
     if (!s.isCoreReady) {
       if (!s.isCoreDownloading) {
@@ -427,8 +477,6 @@ class NeuralineCubit extends Cubit<NeuralineState> {
       final fallbackReply = await _handleCorePrompt(
         input: trimmed,
         workflowOverride: s.workflowOverride,
-        actionIntent: actionIntent,
-        precomputedActionOutcome: actionOutcome,
       );
       _replaceLastAssistantMessage(fallbackReply);
       await Future.delayed(const Duration(milliseconds: 250));
@@ -440,8 +488,6 @@ class NeuralineCubit extends Cubit<NeuralineState> {
     final prompt = _buildCorePrompt(
       input: trimmed,
       workflowOverride: s.workflowOverride,
-      actionIntent: actionIntent,
-      actionOutcome: actionOutcome,
     );
 
     // Build history from prior chat messages (exclude the just-added empty assistant message)
@@ -458,7 +504,7 @@ class NeuralineCubit extends Cubit<NeuralineState> {
       void pushUIUpdate() {
         final thinkingText = thinkingAll.toString();
         final rawText = rawReply.toString();
-        
+
         final cleanRawText = NeuralineResponseParser.extractDisplayText(rawText);
 
         final formattedThinking = thinkingText.trim().isNotEmpty
@@ -486,8 +532,6 @@ class NeuralineCubit extends Cubit<NeuralineState> {
         fallback: await _handleCorePrompt(
           input: trimmed,
           workflowOverride: s.workflowOverride,
-          actionIntent: actionIntent,
-          precomputedActionOutcome: actionOutcome,
         ),
       );
 
@@ -517,8 +561,6 @@ class NeuralineCubit extends Cubit<NeuralineState> {
       final fallbackReply = await _handleCorePrompt(
         input: trimmed,
         workflowOverride: s.workflowOverride,
-        actionIntent: actionIntent,
-        precomputedActionOutcome: actionOutcome,
       );
       _replaceLastAssistantMessage(fallbackReply);
     }
@@ -612,7 +654,16 @@ class NeuralineCubit extends Cubit<NeuralineState> {
     if (note == null) return;
 
     if (title != null) note.title = title;
-    if (contentJson != null) note.contentJson = contentJson;
+    if (contentJson != null) {
+      final trimmed = contentJson.trim();
+      if (trimmed.isEmpty) {
+        note.contentJson = '';
+      } else if (trimmed.startsWith('{')) {
+        note.contentJson = contentJson;
+      } else {
+        note.contentJson = _plainTextToAppFlowyJson(contentJson);
+      }
+    }
     note.lastModified = DateTime.now();
     _repository.saveNote(note);
 
@@ -781,7 +832,6 @@ class NeuralineCubit extends Cubit<NeuralineState> {
   String _buildCoreReply({
     required String input,
     required String workflowOverride,
-    required String? actionIntent,
   }) {
     final workflowText = workflowOverride.trim();
     final overrideLead = workflowText.isEmpty
@@ -790,11 +840,6 @@ class NeuralineCubit extends Cubit<NeuralineState> {
     final coreLead = _active?.isCoreReady == true
         ? ''
         : '${_active?.coreStatusMessage ?? "Neuraline Core is still preparing."} ';
-
-    if (actionIntent != null) {
-      return '$overrideLead$coreLead'
-          'I detected the `$actionIntent` intent, but I still need a note id, title, or a currently selected note to act on.';
-    }
 
     final suggestions = _searchNotes(input, limit: 2);
     if (suggestions.isNotEmpty) {
@@ -812,8 +857,6 @@ class NeuralineCubit extends Cubit<NeuralineState> {
   Future<String> _handleCorePrompt({
     required String input,
     required String workflowOverride,
-    required String? actionIntent,
-    _CoreActionOutcome? precomputedActionOutcome,
   }) async {
     final workflowText = workflowOverride.trim();
     final overrideLead = workflowText.isEmpty
@@ -823,23 +866,9 @@ class NeuralineCubit extends Cubit<NeuralineState> {
         ? ''
         : '${_active?.coreStatusMessage ?? "Neuraline Core is still preparing."} ';
 
-    final actionOutcome =
-        precomputedActionOutcome ??
-        (actionIntent == null
-            ? null
-            : await _performCoreAction(
-                input: input,
-                actionIntent: actionIntent,
-              ));
-
-    if (actionOutcome != null) {
-      return '$overrideLead$coreLead${actionOutcome.userFacingSummary}';
-    }
-
     return _buildCoreReply(
       input: input,
       workflowOverride: workflowOverride,
-      actionIntent: actionIntent,
     );
   }
 
@@ -932,8 +961,6 @@ class NeuralineCubit extends Cubit<NeuralineState> {
   String _buildCorePrompt({
     required String input,
     required String workflowOverride,
-    required String? actionIntent,
-    required _CoreActionOutcome? actionOutcome,
   }) {
     final activeId = _active?.activeNoteId ?? _active?.selectedNodeId;
     final activeNote = activeId == null ? null : _repository.getNote(activeId);
@@ -948,19 +975,16 @@ class NeuralineCubit extends Cubit<NeuralineState> {
       prompt.writeln('Workflow override: ${workflowOverride.trim()}');
     }
 
-    if (actionIntent != null) {
-      prompt.writeln('Detected action intent: $actionIntent');
-    }
-
-    if (actionOutcome != null) {
-      prompt.writeln(actionOutcome.llmContext);
-    }
-
     // Active note context
     if (activeNote != null) {
       prompt.writeln(
         'Active note: #${activeNote.id} "${activeNote.title}" trashed=${activeNote.isTrashed} outgoingLinks=${activeNote.referencesOut.length} incomingLinks=${activeNote.referencesIn.length}.',
       );
+      if (activeNote.contentJson.isNotEmpty) {
+        final excerpt = _extractPlainText(activeNote.contentJson);
+        final truncated = excerpt.length > 300 ? '${excerpt.substring(0, 300)}...' : excerpt;
+        prompt.writeln('Active note content: $truncated');
+      }
     } else {
       prompt.writeln('Current note: none selected.');
     }
@@ -1001,7 +1025,7 @@ class NeuralineCubit extends Cubit<NeuralineState> {
     }
 
     prompt.writeln(
-      'Respond in 1-3 concise sentences. Be grounded in the local context above. If the app already completed an action, acknowledge the result and guide the user to the next useful step.',
+      'Respond in concise sentences. Keep the local context above in memory. If the app already completed an action, acknowledge the result and guide the user to the next useful step.',
     );
     return prompt.toString();
   }
@@ -1306,10 +1330,6 @@ Respond in 2-4 bullet-like lines (use dashes).''';
         final notes = _repository.getAllNotes();
         debugPrint('Neuraline: get_all_notes returned ${notes.length} notes');
         break;
-      case 'search_notes':
-        final query = call.args['query'] as String?;
-        if (query != null) await aiSearchTraverse(query);
-        break;
       case 'summarize_notes':
         final notes = _repository.getAllNotes();
         final summary = StringBuffer();
@@ -1381,22 +1401,34 @@ case 'link_notes':
         break;
       case 'update_note':
         final id = call.args['id'];
-        final noteId = id is int ? id : (int.tryParse(id.toString()));
+        final noteId = id is int ? id : int.tryParse(id.toString());
         if (noteId != null) {
           final note = _repository.getNote(noteId);
           if (note != null) {
             final title = call.args['title'] as String?;
             final content = call.args['content'] as String?;
-            final append = call.args['append'] as bool? ?? false;
+            final appendText = call.args['append'] as String?;
+
             if (title != null) note.title = title;
-            if (content != null) {
-              if (append) {
-                note.contentJson = note.contentJson + '\n' + content;
-              } else {
-                note.contentJson = content;
-              }
+
+            if (appendText != null) {
+              final currentContent = note.contentJson.isEmpty
+                  ? ''
+                  : note.contentJson;
+              final appended = _plainTextToAppFlowyJson(appendText);
+              note.contentJson = currentContent + (currentContent.isEmpty ? '' : ',') + appended.substring(1);
+            } else if (content != null) {
+              note.contentJson = content;
             }
+
+            note.lastModified = DateTime.now();
             _repository.saveNote(note);
+            _updateNodeInSphere(noteId);
+
+            final s = _active;
+            if (s != null && s.activeNoteId == noteId) {
+              emit(s.copyWith(activeNoteContent: note.contentJson));
+            }
           }
         }
         break;

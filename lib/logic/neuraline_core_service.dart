@@ -1,84 +1,46 @@
-import 'package:neuraline/logic/neuraline_llama_runtime.dart';
 import 'package:neuraline/logic/neuraline_runtime.dart';
-import 'package:neuraline/logic/neuraline_sidecar_runtime.dart';
+import 'package:neuraline/logic/neuraline_llamadart_runtime.dart';
 
 class NeuralineCoreService {
-  late final NeuralineRuntime _llamaRuntime = NeuralineLlamaRuntime.instance;
-  late final NeuralineRuntime _sidecarRuntime = NeuralineSidecarRuntime();
-
+  final _llamadartRuntime = NeuralineLlamadartRuntime.instance;
   NeuralineRuntime? _activeRuntime;
-  NeuralineRuntime? _managedDownloadRuntime;
 
-  List<NeuralineRuntime> get _runtimeOrder => [_llamaRuntime, _sidecarRuntime];
+  Future<String> Function(String fn, Map<String, dynamic> args)? onToolCall;
 
-  Future<NeuralineCoreSnapshot> bootstrap() async {
-    _activeRuntime = null;
-    _managedDownloadRuntime = null;
+  NeuralineRuntime? get activeRuntime => _activeRuntime;
 
-    NeuralineCoreSnapshot? firstFailure;
+  Future<NeuralineCoreSnapshot> bootstrap({
+    void Function(NeuralineCoreSnapshot snapshot)? onProgress,
+  }) async {
+    final snapshot = await _llamadartRuntime.bootstrap(onProgress: onProgress);
 
-    for (final runtime in _runtimeOrder) {
-      final snapshot = await runtime.bootstrap();
-      if (snapshot.isReady) {
-        _activeRuntime = runtime;
-        if (firstFailure == null) return snapshot;
-        return NeuralineCoreSnapshot(
-          status: snapshot.status,
-          message: '${firstFailure.runtimeName} unavailable. ${snapshot.message}',
-          progress: snapshot.progress,
-          modelPath: snapshot.modelPath,
-          runtimeKind: snapshot.runtimeKind,
-          runtimeName: snapshot.runtimeName,
-        );
-      }
-
-      if (runtime.supportsManagedDownload &&
-          snapshot.status == NeuralineCoreStatus.downloadRequired) {
-        _managedDownloadRuntime = runtime;
-        if (firstFailure == null) return snapshot;
-        return NeuralineCoreSnapshot(
-          status: snapshot.status,
-          message: '${firstFailure.runtimeName} unavailable. ${snapshot.message}',
-          progress: snapshot.progress,
-          modelPath: snapshot.modelPath,
-          runtimeKind: snapshot.runtimeKind,
-          runtimeName: snapshot.runtimeName,
-        );
-      }
-
-      firstFailure ??= snapshot;
+    if (snapshot.isReady) {
+      _activeRuntime = _llamadartRuntime;
+      _llamadartRuntime.setToolHandler((fn, args) async {
+        if (onToolCall != null) {
+          return await onToolCall!(fn, args);
+        }
+        return 'Tool handler not configured';
+      });
     }
 
-    return firstFailure ??
-        NeuralineCoreSnapshot(
-          status: NeuralineCoreStatus.error,
-          message: 'No Neuraline runtime is configured.',
-          runtimeKind: NeuralineRuntimeKind.localSidecar,
-          runtimeName: 'Neuraline Runtime',
-        );
+    return snapshot;
   }
 
   Future<NeuralineCoreSnapshot> downloadModel({
     void Function(NeuralineCoreSnapshot snapshot)? onProgress,
   }) async {
-    final runtime = _managedDownloadRuntime ?? _llamaRuntime;
-    final snapshot = await runtime.downloadModel(onProgress: onProgress);
-    if (snapshot.isReady) {
-      _activeRuntime = runtime;
-    }
-    return snapshot;
+    return _llamadartRuntime.downloadModel(onProgress: onProgress);
   }
 
-  Stream<NeuralineCoreChunk> generateResponse(String prompt, {List<Map<String, String>> history = const []}) {
-    final runtime = _activeRuntime;
-    if (runtime == null) {
-      throw StateError('Neuraline Core is not initialized yet.');
-    }
-    return runtime.generateResponse(prompt, history: history);
+  Stream<NeuralineCoreChunk> generateResponse(
+    String prompt, {
+    List<Map<String, String>> history = const [],
+  }) {
+    return _llamadartRuntime.generateResponse(prompt, history: history);
   }
 
   Future<void> dispose() async {
-    await _llamaRuntime.dispose();
-    await _sidecarRuntime.dispose();
+    await _llamadartRuntime.dispose();
   }
 }

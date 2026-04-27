@@ -61,8 +61,10 @@ class _NeuralineNoteEditorState extends State<NeuralineNoteEditor> {
         // AppFlowy uses JSON for its document structure
         final json = jsonDecode(widget.initialContent);
         _editorState = EditorState(document: Document.fromJson(json));
+        debugPrint('Editor: loaded from JSON (${widget.initialContent.length} chars)');
       } catch (e) {
         // Fallback if the initialContent isn't valid JSON
+        debugPrint('Editor: JSON parse failed, creating blank. Content: ${widget.initialContent.substring(0, widget.initialContent.length.clamp(0, 100))}...');
         _editorState = EditorState.blank(withInitialText: true);
       }
     }
@@ -112,6 +114,43 @@ class _NeuralineNoteEditorState extends State<NeuralineNoteEditor> {
     _wordCountService.dispose();
     _editorState.dispose();
     super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(NeuralineNoteEditor oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.noteId == oldWidget.noteId &&
+        widget.initialContent != oldWidget.initialContent) {
+      _reloadDocumentFromContent(widget.initialContent);
+    }
+  }
+
+  void _reloadDocumentFromContent(String newContent) {
+    try {
+      final Document newDoc;
+      if (newContent.trim().isEmpty) {
+        newDoc = Document.blank(withInitialText: true);
+      } else {
+        final json = jsonDecode(newContent) as Map<String, dynamic>;
+        newDoc = Document.fromJson(json);
+      }
+
+      final transaction = _editorState.transaction;
+      final root = _editorState.document.root;
+
+      for (final child in root.children.toList().reversed) {
+        transaction.deleteNode(child);
+      }
+
+      for (var i = 0; i < newDoc.root.children.length; i++) {
+        transaction.insertNode([i], newDoc.root.children[i]);
+      }
+
+      _editorState.apply(transaction, withUpdateSelection: false);
+      debugPrint('Editor: reloaded document (${newContent.length} chars)');
+    } catch (e) {
+      debugPrint('Editor: _reloadDocumentFromContent failed: $e');
+    }
   }
 
   @override

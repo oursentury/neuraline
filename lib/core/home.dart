@@ -15,7 +15,7 @@ import 'package:neuraline/widgets/titlebar/logic/window_state.dart';
 import 'package:neuraline/widgets/titlebar/titlebar.dart';
 import 'package:neuraline/widgets/webview.dart';
 import 'package:sdga_icons/sdga_icons.dart';
-import 'package:neuraline/logic/neuraline_llama_runtime.dart';
+import 'package:neuraline/logic/neuraline_llamadart_runtime.dart';
 
 final GlobalKey<NeuralineWebViewState> sphereKey = GlobalKey();
 
@@ -48,7 +48,7 @@ class _HomePageState extends State<HomePage> {
   void initState() {
     super.initState();
       // Subscribe to Neuraline's global status stream for progress updates
-    _statusSub = NeuralineLlamaRuntime.globalStatusStream.listen((snap) {
+    _statusSub = NeuralineLlamadartRuntime.globalStatusStream.listen((snap) {
       final msg = snap.message ?? '';
       if (msg.isNotEmpty) {
         statusMessage.value = msg;
@@ -117,9 +117,7 @@ class _HomePageState extends State<HomePage> {
                   child: ElevatedButton.icon(
                     onPressed: () {
                       // Trigger on-demand initialization
-                      NeuralineLlamaRuntime.instance.downloadModel(onProgress: (snap) {
-                        // Progress updates will flow through the statusStream and snackbars
-                      });
+                      NeuralineLlamadartRuntime.instance.bootstrap();
                     },
                     icon: Icon(Icons.download),
                     label: Text('Initialize Core'),
