@@ -250,16 +250,19 @@ class NeuralineLlamadartRuntime implements NeuralineRuntime {
       ),
       ToolDefinition(
         name: 'save_note',
-        description: 'Update the content of the currently active note',
+        description: 'Update the content of a note',
         parameters: [
-          ToolParam.string('content', description: 'The AppFlowy JSON content', required: true),
+          ToolParam.string('content', description: 'The note content (plain text or AppFlowy JSON)', required: true),
           ToolParam.string('title', description: 'New title (optional)'),
+          ToolParam.number('id', description: 'Note ID (optional, uses currently selected note if not provided)'),
         ],
         handler: (params) async {
           final content = params.getRequiredString('content');
           final title = params.getString('title');
+          final id = params.getInt('id');
           final args = <String, dynamic>{'content': content};
           if (title != null) args['title'] = title;
+          if (id != null) args['id'] = id;
           if (_toolHandler != null) {
             return await _toolHandler!('save_note', args);
           }

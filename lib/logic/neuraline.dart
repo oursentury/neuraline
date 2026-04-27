@@ -11,6 +11,15 @@ import 'package:neuraline/logic/neuraline_core_service.dart';
 import 'package:neuraline/logic/neuraline_runtime.dart';
 import 'package:neuraline/widgets/webview.dart';
 
+bool _isAppFlowyJson(String content) {
+  try {
+    final json = jsonDecode(content);
+    return json is Map && json.containsKey('document');
+  } catch (_) {
+    return false;
+  }
+}
+
 String _plainTextToAppFlowyJson(String text) {
   final lines = text.split('\n').where((l) => l.isNotEmpty).toList();
   final children = lines.isEmpty
@@ -648,12 +657,12 @@ class NeuralineCubit extends Cubit<NeuralineState> {
     }
   }
 
-  void saveNote({String? title, String? contentJson}) {
+  void saveNote({int? noteId, String? title, String? contentJson}) {
     final s = _active;
-    final noteId = s?.activeNoteId ?? s?.selectedNodeId;
-    if (s == null || noteId == null) return;
+    final targetId = noteId ?? s?.activeNoteId ?? s?.selectedNodeId;
+    if (s == null || targetId == null) return;
 
-    final note = _repository.getNote(noteId);
+    final note = _repository.getNote(targetId);
     if (note == null) return;
 
     if (title != null) note.title = title;
@@ -661,10 +670,10 @@ class NeuralineCubit extends Cubit<NeuralineState> {
       final trimmed = contentJson.trim();
       if (trimmed.isEmpty) {
         note.contentJson = '';
-      } else if (trimmed.startsWith('{')) {
-        note.contentJson = contentJson;
+      } else if (_isAppFlowyJson(trimmed)) {
+        note.contentJson = trimmed; // already correct format
       } else {
-        note.contentJson = _plainTextToAppFlowyJson(contentJson);
+        note.contentJson = _plainTextToAppFlowyJson(trimmed); // convert plain text
       }
     }
     note.lastModified = DateTime.now();
@@ -687,12 +696,10 @@ class NeuralineCubit extends Cubit<NeuralineState> {
   void updateActiveNoteContent(String contentJson) {
     final s = _active;
     if (s == null || s.activeNoteId == null) return;
-
     final trimmed = contentJson.trim();
-    final normalized = trimmed.startsWith('{')
-        ? contentJson
-        : _plainTextToAppFlowyJson(contentJson);
-
+    final normalized = _isAppFlowyJson(trimmed)
+        ? trimmed
+        : _plainTextToAppFlowyJson(trimmed);
     _repository.updateNoteContent(s.activeNoteId!, normalized);
     emit(s.copyWith(activeNoteContent: normalized));
   }
@@ -1326,7 +1333,24 @@ Respond in 2-4 bullet-like lines (use dashes).''';
       case 'save_note':
         final title = call.args['title'] as String?;
         final content = call.args['content'] as String?;
-        saveNote(title: title, contentJson: content);
+        final idArg = call.args['id'];
+        final noteId = idArg is int ? idArg : (int.tryParse(idArg.toString()));
+        if (noteId != null) {
+          final note = _repository.getNote(noteId);
+          if (note != null) {
+            if (title != null) note.title = title;
+            if (content != null) {
+              note.contentJson = content.startsWith('{')
+                  ? content
+                  : _plainTextToAppFlowyJson(content);
+            }
+            note.lastModified = DateTime.now();
+            _repository.saveNote(note);
+            debugPrint('Neuraline: save_note #$noteId "${note.title}"');
+          }
+        } else {
+          saveNote(title: title, contentJson: content);
+        }
         break;
       case 'search_notes': {
         final query = call.args['query'] as String?;
@@ -1466,26 +1490,40 @@ case 'link_notes':
             if (title != null) note.title = title;
 
             if (appendText != null) {
-              final appendedDoc = _plainTextToAppFlowyJson(appendText);
               if (note.contentJson.isEmpty) {
-                note.contentJson = appendedDoc;
+                note.contentJson = _plainTextToAppFlowyJson(appendText);
               } else {
                 try {
                   final existing = jsonDecode(note.contentJson) as Map<String, dynamic>;
-                  final appended = jsonDecode(appendedDoc) as Map<String, dynamic>;
-                  final existingChildren = List<dynamic>.from(existing['children'] ?? []);
-                  final newChildren = List<dynamic>.from(appended['children'] ?? []);
+                  final existingChildren = List<dynamic>.from(
+                      existing['document']?['children'] ?? []);
+
+                  // Build new paragraph nodes from append text
+                  final newChildren = appendText
+                      .split('\n')
+                      .where((l) => l.isNotEmpty)
+                      .map((line) => {
+                        'type': 'paragraph',
+                        'children': [],
+                        'attributes': {},
+                        'data': {'delta': [{'insert': '$line\n'}]},
+                      }).toList();
+
                   existingChildren.addAll(newChildren);
                   note.contentJson = jsonEncode({
-                    'type': 'page',
-                    'children': existingChildren,
+                    'document': {
+                      'type': 'page',
+                      'children': existingChildren,
+                    },
                   });
                 } catch (_) {
-                  note.contentJson = appendedDoc;
+                  note.contentJson = _plainTextToAppFlowyJson(appendText);
                 }
               }
             } else if (content != null) {
-              note.contentJson = content;
+              note.contentJson = _isAppFlowyJson(content)
+                  ? content
+                  : _plainTextToAppFlowyJson(content);
             }
 
             note.lastModified = DateTime.now();

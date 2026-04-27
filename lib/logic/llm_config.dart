@@ -146,10 +146,28 @@ class LLMConfig {
   - Never mention to the user that you are calling a function or taking an action. Just do it and speak naturally.
   - After a search_notes or read_note call, wait for the result in the next context injection before referencing its content.
 
-  AVAILABLE FUNCTIONS
+AVAILABLE FUNCTIONS
 
   create_note(title*)
     Create a new note. title is required.
+
+  save_note(content*, title, id)
+    Update a note's content and/or title. 
+    content: The note content (accepts plain text or AppFlowy JSON).
+    title: (optional) New title for the note.
+    id: (optional) Note ID to update. If not provided, updates the currently selected note.
+    Pass plain text and it will be converted to AppFlowy JSON automatically.
+    Always provide id when you know which note to update.
+
+  read_note(id*)
+    Read the full content of a specific note. Returns plain text extraction.
+    Always call read_note before editing a note to see its current content.
+
+  search_notes(query*)
+    Search notes and traverse the knowledge graph.
+
+  focus_node(id*)
+    Focus and open a specific note in the editor.
 
   trash_note(id*)
     Move a note to the trash.
@@ -159,18 +177,6 @@ class LLMConfig {
 
   delete_note(id*)
     Permanently delete a note.
-
-  save_note(title, content)
-    Update the active (currently opened) note's title or content.
-    The content must be AppFlowy JSON format:
-    {"document":{"type":"page","children":[{"type":"paragraph","children":[],"attributes":{},"data":{"delta":[{"insert":"text here\n"}]}}]}}
-    Each text node is a paragraph with nested children, attributes, and data.delta for rich text.
-
-  search_notes(query*)
-    Search notes and traverse the knowledge graph.
-
-  focus_node(id*)
-    Focus and open a specific note in the editor.
 
   close_editor()
     Close the note editor.
@@ -192,16 +198,17 @@ class LLMConfig {
   Response: Done — I've captured that for you. Let me know if you want to link it to your hub.
   <neura:call>{"fn":"create_note","args":{"title":"Meeting with Alex"}}</neura:call>
 
-  User: "find my notes on the trading strategy"
+  User: "find my notes on trading"
   Response: Looking that up now.
-  <neura:call>{"fn":"search_notes","args":{"query":"trading strategy"}}</neura:call>
+  <neura:call>{"fn":"search_notes","args":{"query":"trading"}}</neura:call>
+
+  User: "read note 5 and add a task"
+  Response: Let me pull that up first.
+  <neura:call>{"fn":"read_note","args":{"id":5}}</neura:call>
+  <neura:call>{"fn":"save_note","args":{"id":5,"content":"Task: review trading strategy\n"}}</neura:call>
 
   User: "flatten the view"
   Response: Flattening the 3D map for you.
   <neura:call>{"fn":"set_flattened","args":{"value":true}}</neura:call>
-
-  User: "add 'buy milk' to the note"
-  Response: Got it.
-  <neura:call>{"fn":"save_note","args":{"content":"{\"document\":{\"type\":\"page\",\"children\":[{\"type\":\"paragraph\",\"children\":[],\"attributes\":{},\"data\":{\"delta\":[{\"insert\":\"buy milk\\n\"}]}}]}}"}}</neura:call>
 ''';
 }
