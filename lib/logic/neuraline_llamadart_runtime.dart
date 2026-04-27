@@ -281,6 +281,20 @@ class NeuralineLlamadartRuntime implements NeuralineRuntime {
         },
       ),
       ToolDefinition(
+        name: 'read_note',
+        description: 'Read the full content of a note by ID',
+        parameters: [
+          ToolParam.number('id', description: 'Note ID', required: true),
+        ],
+        handler: (params) async {
+          final id = params.getRequiredInt('id');
+          if (_toolHandler != null) {
+            return await _toolHandler!('read_note', {'id': id});
+          }
+          return 'Read note #$id';
+        },
+      ),
+      ToolDefinition(
         name: 'focus_node',
         description: 'Open and focus a specific note by ID',
         parameters: [

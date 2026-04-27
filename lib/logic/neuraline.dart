@@ -13,24 +13,17 @@ import 'package:neuraline/widgets/webview.dart';
 
 String _plainTextToAppFlowyJson(String text) {
   final lines = text.split('\n').where((l) => l.isNotEmpty).toList();
-  final children = lines.map((line) => {
-    'type': 'paragraph',
-    'children': [],
-    'attributes': {},
-    'data': {'delta': [{'insert': '$line\n'}]},
-  }).toList();
-
-  if (children.isEmpty) {
-    children.add({
-      'type': 'paragraph',
-      'children': [],
-      'attributes': {},
-      'data': {'delta': []},
-    });
-  }
+  final children = lines.isEmpty
+      ? [{'type': 'paragraph', 'children': [], 'attributes': {}, 'data': {'delta': []}}]
+      : lines.map((line) => {
+          'type': 'paragraph',
+          'children': [],
+          'attributes': {},
+          'data': {'delta': [{'insert': '$line\n'}]},
+        }).toList();
 
   return jsonEncode({
-    'document': {
+    'document': {        // ← keep the wrapper
       'type': 'page',
       'children': children,
     },
@@ -103,7 +96,7 @@ class NeuralineResponseParser {
     dotAll: true,
   );
   static final _channelPattern = RegExp(
-    r'<\|channel\|>(.*?)<\|endchannel\|>',
+    r'<\|channel>(.*?)<channel\|>',  // ← matches actual model output
     dotAll: true,
   );
 
@@ -454,6 +447,9 @@ class NeuralineCubit extends Cubit<NeuralineState> {
     final trimmed = input.trim();
     if (trimmed.isEmpty) return;
 
+    // Session compaction for long conversations
+    await _maybeCompactHistory();
+
     final withUserMessage = [
       ...s.chatMessages,
       NeuralineChatMessage(role: 'user', text: trimmed),
@@ -493,6 +489,13 @@ class NeuralineCubit extends Cubit<NeuralineState> {
     // Build history from prior chat messages (exclude the just-added empty assistant message)
     final history = s.chatMessages
         .where((m) => m.role != 'assistant' || m.text.isNotEmpty)
+        .toList();
+
+    final trimmedHistory = history.length > 6
+        ? history.sublist(history.length - 6)
+        : history;
+
+    final historyForLLM = trimmedHistory
         .map((m) => {'role': m.role, 'content': m.text})
         .toList();
 
@@ -504,7 +507,6 @@ class NeuralineCubit extends Cubit<NeuralineState> {
       void pushUIUpdate() {
         final thinkingText = thinkingAll.toString();
         final rawText = rawReply.toString();
-
         final cleanRawText = NeuralineResponseParser.extractDisplayText(rawText);
 
         final formattedThinking = thinkingText.trim().isNotEmpty
@@ -514,7 +516,7 @@ class NeuralineCubit extends Cubit<NeuralineState> {
         _replaceLastAssistantMessage('$formattedThinking$cleanRawText');
       }
 
-      await for (final response in _coreService.generateResponse(prompt, history: history)) {
+      await for (final response in _coreService.generateResponse(prompt, history: historyForLLM)) {
         if (response.kind == NeuralineCoreChunkKind.thinking) {
           thinkingAll.write(response.text);
           pushUIUpdate();
@@ -648,9 +650,10 @@ class NeuralineCubit extends Cubit<NeuralineState> {
 
   void saveNote({String? title, String? contentJson}) {
     final s = _active;
-    if (s == null || s.activeNoteId == null) return;
+    final noteId = s?.activeNoteId ?? s?.selectedNodeId;
+    if (s == null || noteId == null) return;
 
-    final note = _repository.getNote(s.activeNoteId!);
+    final note = _repository.getNote(noteId);
     if (note == null) return;
 
     if (title != null) note.title = title;
@@ -684,8 +687,14 @@ class NeuralineCubit extends Cubit<NeuralineState> {
   void updateActiveNoteContent(String contentJson) {
     final s = _active;
     if (s == null || s.activeNoteId == null) return;
-    _repository.updateNoteContent(s.activeNoteId!, contentJson);
-    emit(s.copyWith(activeNoteContent: contentJson));
+
+    final trimmed = contentJson.trim();
+    final normalized = trimmed.startsWith('{')
+        ? contentJson
+        : _plainTextToAppFlowyJson(contentJson);
+
+    _repository.updateNoteContent(s.activeNoteId!, normalized);
+    emit(s.copyWith(activeNoteContent: normalized));
   }
 
   // ── LLM / AI traversal ─────────────────────────────────────────────────────
@@ -964,9 +973,8 @@ class NeuralineCubit extends Cubit<NeuralineState> {
   }) {
     final activeId = _active?.activeNoteId ?? _active?.selectedNodeId;
     final activeNote = activeId == null ? null : _repository.getNote(activeId);
-    final relevantNotes = _searchNotes(input, limit: 4);
+    final relevantNotes = _searchNotes(input, limit: 3);
     final allNotes = _repository.getAllNotes();
-    final orphanedNotes = allNotes.where((n) => !n.referencesOut.any((r) => allNotes.any((rn) => rn.id == r)) && !n.referencesIn.any((r) => allNotes.any((rn) => rn.id == r))).toList();
     final prompt = StringBuffer();
 
     prompt.writeln('User request: $input');
@@ -975,53 +983,37 @@ class NeuralineCubit extends Cubit<NeuralineState> {
       prompt.writeln('Workflow override: ${workflowOverride.trim()}');
     }
 
-    // Active note context
+    // Active note — only inject if one is open
     if (activeNote != null) {
-      prompt.writeln(
-        'Active note: #${activeNote.id} "${activeNote.title}" trashed=${activeNote.isTrashed} outgoingLinks=${activeNote.referencesOut.length} incomingLinks=${activeNote.referencesIn.length}.',
-      );
+      prompt.writeln('Active note: #${activeNote.id} "${activeNote.title}"'
+          ' links_out=${activeNote.referencesOut.length}'
+          ' links_in=${activeNote.referencesIn.length}');
       if (activeNote.contentJson.isNotEmpty) {
-        final excerpt = _extractPlainText(activeNote.contentJson);
-        final truncated = excerpt.length > 300 ? '${excerpt.substring(0, 300)}...' : excerpt;
-        prompt.writeln('Active note content: $truncated');
+        final text = _extractPlainText(activeNote.contentJson);
+        final excerpt = text.length > 200 ? '${text.substring(0, 200)}…' : text;
+        prompt.writeln('Content: $excerpt');
       }
     } else {
-      prompt.writeln('Current note: none selected.');
+      prompt.writeln('Active note: none.');
     }
 
-    // Knowledge graph context
-    prompt.writeln('Knowledge graph:');
-    for (final note in allNotes) {
-      if (note.referencesOut.isNotEmpty || note.referencesIn.isNotEmpty) {
-        prompt.writeln(
-          '- #${note.id} "${note.title}" links_out=[${note.referencesOut.join(', ')}] links_in=[${note.referencesIn.join(', ')}]',
-        );
-      }
-    }
-    if (orphanedNotes.isNotEmpty) {
-      prompt.writeln('Orphaned notes:');
-      for (final note in orphanedNotes) {
-        prompt.writeln('- #${note.id} "${note.title}"');
-      }
+    // Only inject linked notes — skip full graph dump
+    final linkedNotes = allNotes.where((n) =>
+        n.referencesOut.isNotEmpty || n.referencesIn.isNotEmpty).take(5);
+    if (linkedNotes.isNotEmpty) {
+      prompt.writeln('Linked notes: ${linkedNotes.map((n) => '#${n.id} "${n.title}"').join(', ')}');
     }
 
-    // Recent activity (last 5 touched notes)
-    final recentNotes = _searchNotes('', limit: 5);
-    if (recentNotes.isNotEmpty) {
-      prompt.writeln('Recent activity (touched notes):');
-      for (final note in relevantNotes) {
-        prompt.writeln('- #${note.id} "${note.title}" trashed=${note.isTrashed} modified=${note.lastModified.toIso8601String()}');
-      }
+    // Orphans — just IDs and titles, no extra fields
+    final orphans = allNotes.where((n) =>
+        n.referencesOut.isEmpty && n.referencesIn.isEmpty && !n.isTrashed).take(5);
+    if (orphans.isNotEmpty) {
+      prompt.writeln('Orphaned: ${orphans.map((n) => '#${n.id} "${n.title}"').join(', ')}');
     }
 
-    // Relevant notes context
+    // Relevant notes for this query
     if (relevantNotes.isNotEmpty) {
-      prompt.writeln('Relevant local notes:');
-      for (final note in relevantNotes) {
-        prompt.writeln(
-          '- #${note.id} "${note.title}" trashed=${note.isTrashed} modified=${note.lastModified.toIso8601String()}',
-        );
-      }
+      prompt.writeln('Relevant: ${relevantNotes.map((n) => '#${n.id} "${n.title}"').join(', ')}');
     }
 
     prompt.writeln(
@@ -1037,6 +1029,56 @@ class NeuralineCubit extends Cubit<NeuralineState> {
         .replaceAll(RegExp(r' +([,.!?])'), r'$1')
         .trim();
     return cleaned.isEmpty ? fallback : cleaned;
+  }
+
+  static const int _compactionThreshold = 12;
+  static const int _keepRecentMessages = 4;
+
+  Future<void> _maybeCompactHistory() async {
+    final s = _active;
+    if (s == null || !s.isCoreReady) return;
+    if (s.chatMessages.length < _compactionThreshold) return;
+
+    final toSummarize = s.chatMessages
+        .sublist(0, s.chatMessages.length - _keepRecentMessages);
+    final toKeep = s.chatMessages
+        .sublist(s.chatMessages.length - _keepRecentMessages);
+
+    final transcript = toSummarize
+        .where((m) => m.text.isNotEmpty)
+        .map((m) => '${m.role}: ${m.text}')
+        .join('\n');
+
+    const summaryPrompt =
+        'Summarize this conversation in 3-4 sentences. Capture: user goals, actions taken, decisions made, open threads. Be terse — this summary replaces the full history.\n\n';
+
+    try {
+      final buffer = StringBuffer();
+      await for (final chunk in _coreService.generateResponse(
+        summaryPrompt + transcript,
+        history: const [],
+      )) {
+        if (chunk.kind == NeuralineCoreChunkKind.text) {
+          buffer.write(chunk.text);
+        }
+      }
+
+      final summary = buffer.toString().trim();
+      if (summary.isEmpty) return;
+
+      final compacted = [
+        NeuralineChatMessage(
+          role: 'assistant',
+          text: '[Earlier context summarized]: $summary',
+        ),
+        ...toKeep,
+      ];
+
+      emit(s.copyWith(chatMessages: compacted));
+      debugPrint('Neuraline: compacted ${toSummarize.length} messages into summary');
+    } catch (e) {
+      debugPrint('Neuraline: compaction failed: $e');
+    }
   }
 
   void _replaceLastAssistantMessage(String text) {
@@ -1301,6 +1343,18 @@ Respond in 2-4 bullet-like lines (use dashes).''';
         if (id is int) selectNode(id);
         else if (id is String && int.tryParse(id) != null) selectNode(int.parse(id)!);
         break;
+      case 'read_note': {
+        final id = call.args['id'];
+        final noteId = id is int ? id : (int.tryParse(id.toString()));
+        if (noteId != null) {
+          final note = _repository.getNote(noteId);
+          if (note != null) {
+            final text = _extractPlainText(note.contentJson);
+            debugPrint('Neuraline: read_note #$noteId "${note.title}" (${text.length} chars)');
+          }
+        }
+        break;
+      }
       case 'close_editor':
         closeEditor();
         break;
@@ -1412,11 +1466,24 @@ case 'link_notes':
             if (title != null) note.title = title;
 
             if (appendText != null) {
-              final currentContent = note.contentJson.isEmpty
-                  ? ''
-                  : note.contentJson;
-              final appended = _plainTextToAppFlowyJson(appendText);
-              note.contentJson = currentContent + (currentContent.isEmpty ? '' : ',') + appended.substring(1);
+              final appendedDoc = _plainTextToAppFlowyJson(appendText);
+              if (note.contentJson.isEmpty) {
+                note.contentJson = appendedDoc;
+              } else {
+                try {
+                  final existing = jsonDecode(note.contentJson) as Map<String, dynamic>;
+                  final appended = jsonDecode(appendedDoc) as Map<String, dynamic>;
+                  final existingChildren = List<dynamic>.from(existing['children'] ?? []);
+                  final newChildren = List<dynamic>.from(appended['children'] ?? []);
+                  existingChildren.addAll(newChildren);
+                  note.contentJson = jsonEncode({
+                    'type': 'page',
+                    'children': existingChildren,
+                  });
+                } catch (_) {
+                  note.contentJson = appendedDoc;
+                }
+              }
             } else if (content != null) {
               note.contentJson = content;
             }

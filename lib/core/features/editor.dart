@@ -37,7 +37,7 @@ class _NeuralineNoteEditorState extends State<NeuralineNoteEditor> {
     final counters = _wordCountService.documentCounters;
     _lastWordCount = counters.wordCount;
     _lastCharCount = counters.charCount;
-    
+
     // Ensure the callback is executed after the build phase
     if (mounted) {
       Future.microtask(() {
@@ -59,13 +59,35 @@ class _NeuralineNoteEditorState extends State<NeuralineNoteEditor> {
     } else {
       try {
         // AppFlowy uses JSON for its document structure
-        final json = jsonDecode(widget.initialContent);
+        var json = jsonDecode(widget.initialContent) as Map<String, dynamic>;
+        // Normalize wrapped format
+        if (json.containsKey('document') && json['document'] is Map) {
+          json = json['document'] as Map<String, dynamic>;
+        }
         _editorState = EditorState(document: Document.fromJson(json));
-        debugPrint('Editor: loaded from JSON (${widget.initialContent.length} chars)');
+        debugPrint(
+          'Editor: loaded from JSON (${widget.initialContent.length} chars)',
+        );
       } catch (e) {
-        // Fallback if the initialContent isn't valid JSON
-        debugPrint('Editor: JSON parse failed, creating blank. Content: ${widget.initialContent.substring(0, widget.initialContent.length.clamp(0, 100))}...');
-        _editorState = EditorState.blank(withInitialText: true);
+        debugPrint('Editor: JSON parse failed, treating as plain text.');
+        final lines = widget.initialContent
+            .split('\n')
+            .where((l) => l.isNotEmpty)
+            .toList();
+
+        _editorState = EditorState(document: Document.fromJson({
+          'document': {           // ← wrapper required
+            'type': 'page',
+            'children': lines.isEmpty
+                ? [{'type': 'paragraph', 'children': [], 'attributes': {}, 'data': {'delta': []}}]
+                : lines.map((line) => {
+                    'type': 'paragraph',
+                    'children': [],
+                    'attributes': {},
+                    'data': {'delta': [{'insert': '$line\n'}]},
+                  }).toList(),
+          },
+        }));
       }
     }
 
@@ -127,27 +149,41 @@ class _NeuralineNoteEditorState extends State<NeuralineNoteEditor> {
 
   void _reloadDocumentFromContent(String newContent) {
     try {
-      final Document newDoc;
-      if (newContent.trim().isEmpty) {
-        newDoc = Document.blank(withInitialText: true);
-      } else {
-        final json = jsonDecode(newContent) as Map<String, dynamic>;
-        newDoc = Document.fromJson(json);
+      Map<String, dynamic> rootJson;
+      try {
+        var json = jsonDecode(newContent) as Map<String, dynamic>;
+        // Normalize: if it's already wrapped, use as-is
+        // If it's a bare page node, wrap it
+        if (json.containsKey('document')) {
+          rootJson = json;
+        } else {
+          rootJson = {'document': json};
+        }
+      } catch (_) {
+        // Plain text fallback
+        final lines = newContent.split('\n').where((l) => l.isNotEmpty).toList();
+        rootJson = {
+          'document': {
+            'type': 'page',
+            'children': lines.map((line) => {
+              'type': 'paragraph',
+              'children': [],
+              'attributes': {},
+              'data': {'delta': [{'insert': '$line\n'}]},
+            }).toList(),
+          },
+        };
       }
 
+      final newDoc = Document.fromJson(rootJson);
       final transaction = _editorState.transaction;
-      final root = _editorState.document.root;
-
-      for (final child in root.children.toList().reversed) {
+      for (final child in _editorState.document.root.children.toList().reversed) {
         transaction.deleteNode(child);
       }
-
       for (var i = 0; i < newDoc.root.children.length; i++) {
         transaction.insertNode([i], newDoc.root.children[i]);
       }
-
       _editorState.apply(transaction, withUpdateSelection: false);
-      debugPrint('Editor: reloaded document (${newContent.length} chars)');
     } catch (e) {
       debugPrint('Editor: _reloadDocumentFromContent failed: $e');
     }

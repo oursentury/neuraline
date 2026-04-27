@@ -6,8 +6,8 @@ class LLMConfig {
   static const String manifestFileName = 'core_manifest.json';
 
   // Context settings for llamadart
-  static const int nCtx = 2048;
-  static const int maxTokens = 512;
+  static const int nCtx = 4096;
+  static const int maxTokens = 1024;
   static const double temperature = 0.7;
   static const double topP = 0.9;
   static const int topK = 40;

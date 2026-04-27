@@ -8,7 +8,6 @@ import 'package:neuraline/core/models/note.dart';
 import 'package:neuraline/core/models/objectbox/repositories/note_repository.dart';
 import 'package:neuraline/logic/neuraline.dart';
 import 'package:neuraline/logic/notelist.dart';
-import 'package:neuraline/markdown/markdown_text.dart';
 import 'package:neuraline/theming/colors.dart';
 import 'package:neuraline/widgets/sidebar/sidebar.dart';
 import 'package:neuraline/widgets/titlebar/logic/window_state.dart';
