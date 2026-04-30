@@ -916,14 +916,18 @@
                 // node/edge counts available via window.neuraline.getStats()
             }
 
-            // Seed with default nodes
-            initNodes(
-                Array.from({ length: CFG.numNodes }, (_, i) => ({
-                    id: String(i),
-                    title: `Note ${i + 1}`,
-                    referenceCount: Math.floor(randRange(1, 9)),
-                })),
-            );
+            let sphereReadySignaled = false;
+
+            function signalReady() {
+                if (sphereReadySignaled) return;
+                sphereReadySignaled = true;
+                const msg = JSON.stringify({ event: "sphereReady" });
+                if (window.chrome && window.chrome.webview) {
+                    window.chrome.webview.postMessage(msg);
+                } else if (window.FlutterBridge) {
+                    window.FlutterBridge.postMessage(msg);
+                }
+            }
 
             // ═══════════════════════════════════════════════════════════
             //  DRAG / INTERACTION
@@ -1293,6 +1297,7 @@
 
             function animate() {
                 requestAnimationFrame(animate);
+                signalReady();
                 const delta = Math.min(clock.getDelta(), 0.05);
                 time += delta;
 

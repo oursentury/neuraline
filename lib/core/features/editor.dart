@@ -60,12 +60,17 @@ class _NeuralineNoteEditorState extends State<NeuralineNoteEditor> {
     );
     _wordCountService.register();
     _wordCountService.addListener(() {
+      if (!mounted) return;
       final counters = _wordCountService.documentCounters;
       if (counters.wordCount != _lastWordCount ||
           counters.charCount != _lastCharCount) {
         _lastWordCount = counters.wordCount;
         _lastCharCount = counters.charCount;
-        widget.onWordCountChanged?.call(_lastWordCount, _lastCharCount);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            widget.onWordCountChanged?.call(_lastWordCount, _lastCharCount);
+          }
+        });
       }
     });
   }

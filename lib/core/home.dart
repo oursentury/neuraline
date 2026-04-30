@@ -188,13 +188,17 @@ class _HomePageState extends State<HomePage> {
                                                       activeState
                                                           .activeNoteContent ??
                                                       "",
-                                                  onWordCountChanged:
-                                                      (words, chars) {
-                                                        setState(() {
-                                                          _wordCount = words;
-                                                          _charCount = chars;
-                                                        });
-                                                      },
+onWordCountChanged:
+                                                        (words, chars) {
+                                                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                                                        if (mounted) {
+                                                          setState(() {
+                                                            _wordCount = words;
+                                                            _charCount = chars;
+                                                          });
+                                                        }
+                                                      });
+                                                    },
                                                 )
                                               : Center(
                                                   child: TextButton.icon(
@@ -287,20 +291,22 @@ class _HomePageState extends State<HomePage> {
                                   listener: (context, state) {
                                     if (state is NeuralineActive &&
                                         state.selectedNodeId != null) {
-                                      // Keep node selected while editor is open
-                                      sphereKey.currentState?.selectNode(
-                                        state.selectedNodeId!,
-                                      );
+                                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                                        sphereKey.currentState?.selectNode(
+                                          state.selectedNodeId!,
+                                        );
+                                      });
                                     }
                                   },
-                                  child: NeuralineWebView(
+child: NeuralineWebView(
                                     key: sphereKey,
-                                    onNodeClick: (id) {
-                                      context.read<NeuralineCubit>().selectNode(
-                                        id,
-                                      );
-                                      // Keep it selected
-                                      sphereKey.currentState?.selectNode(id);
+                                    onSphereReady: () {
+                                      context.read<NeuralineCubit>().syncUniverse();
+                                    },
+onNodeClick: (id) {
+                                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                                        context.read<NeuralineCubit>().selectNode(id);
+                                      });
                                     },
                                   ),
                                 ),
